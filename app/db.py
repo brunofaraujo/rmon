@@ -59,6 +59,8 @@ _SCHEMA = [
     "ALTER TABLE checks ADD COLUMN IF NOT EXISTS limite_jr jsonb",
     # DLLs da pasta Custom bloqueadas pelo Windows (app/customizacao.py); NULL = sem pasta
     "ALTER TABLE checks ADD COLUMN IF NOT EXISTS customizacao jsonb",
+    # idade dos pools do IIS x RM.Host (app/portal.py); NULL = servidor sem portal_pools
+    "ALTER TABLE checks ADD COLUMN IF NOT EXISTS portal jsonb",
     # --- inventario de software (cadencia propria, nao entra em checks) ---
     """CREATE TABLE IF NOT EXISTS host_packages (
         server text NOT NULL,
@@ -181,8 +183,8 @@ def insert_check(server: str, result: dict[str, Any]) -> None:
         c.execute(
             """INSERT INTO checks (server, reachable, cpu, mem_pct, uptime_sec,
                  disks, services, events, app_ok, app_ms, error, users_count, jobs,
-                 broker, commit_pct, jobrunners, nlb, padrao, limite_jr, customizacao)
-               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                 broker, commit_pct, jobrunners, nlb, padrao, limite_jr, customizacao, portal)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
             (server, bool(result.get("reachable")), result.get("cpu"), result.get("mem_pct"),
              result.get("uptime_sec"), Jsonb(result.get("disks") or []),
              Jsonb(result.get("services") or []), Jsonb(result.get("events") or []),
@@ -193,7 +195,8 @@ def insert_check(server: str, result: dict[str, Any]) -> None:
              Jsonb(result["nlb"]) if result.get("nlb") else None,
              Jsonb(result["padrao"]) if result.get("padrao") else None,
              Jsonb(result["limite_jr"]) if result.get("limite_jr") else None,
-             Jsonb(result["customizacao"]) if result.get("customizacao") else None),
+             Jsonb(result["customizacao"]) if result.get("customizacao") else None,
+             Jsonb(result["portal"]) if result.get("portal") else None),
         )
 
 

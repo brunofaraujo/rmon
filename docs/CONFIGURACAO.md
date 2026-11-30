@@ -51,6 +51,7 @@ defaults:                          # aplicados a todos os servidores (sobrescrev
     resumo_hora: 8                 # hora do resumo diário no Telegram (-1 desliga)
     boot_janela_min: 30            # serviço automático parado cujo alerta abriu até 30 min após o boot = "não subiu após o reboot"
     boot_iniciar_min: 10           # guardião: serviço monitorado parado volta sozinho a qualquer hora, a partir de 10 min de uptime (0 desliga: só avisa)
+    portal_reciclar: 1             # pool do IIS mais antigo que o RM.Host é reciclado sozinho (0 = só avisa)
     autocorrecao_teto_min: 30      # guardião nunca desiste: espera 2, 5, 10, 15 e daí 30 min entre tentativas (teto)
   jobrunner:                       # medição dos processos que executam os jobs do RM
     enabled: true
@@ -92,6 +93,7 @@ defaults:                          # aplicados a todos os servidores (sobrescrev
 | `jobs` | — | `window_min`, `servidor`, `success_status`, `failed_status` — requer login SQL configurado |
 | `nlb` | — | `true` = nó de cluster NLB de terminal server: coleta o estado do NLB e os logons RDP e entra na drenagem/reingresso automático (ver [NLB.md](NLB.md)) |
 | `elastic_host` | — | `host.name` do servidor no Elasticsearch, quando não for o COMPUTERNAME (ver [Elasticsearch](#elasticsearch-opcional-só-leitura)) |
+| `portal_pools` | — | Pools do IIS que falam com o RM.Host deste servidor (ex.: `[FrameHTML, EducaMobile, Corpore.Net]`): reciclados sozinhos quando ficam mais antigos que ele (ver [OPERACAO.md](OPERACAO.md#portal-com-processo-antigo-portalvelho)). Omitido = nada |
 | `incus_vm` | — | Instância desta VM no Incus. Servidor travado sem contato é reiniciado por ela (nó do NLB: [NLB.md](NLB.md); fora do NLB: [Servidor travado](#servidor-travado-sem-contato-defaultsreinicio)) |
 
 ### Serviços fixos x descobertos (`service_patterns`)

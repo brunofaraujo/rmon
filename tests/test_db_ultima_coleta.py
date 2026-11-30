@@ -67,3 +67,10 @@ def test_customizacao_vai_e_volta_do_banco(banco):
     assert banco.latest_per_server()[0]["customizacao"]["n"] == 7
     banco.insert_check("jobs-222", {"reachable": True})
     assert banco.history("jobs-222", 1)[0]["customizacao"] is None
+
+
+def test_portal_vai_e_volta_do_banco(banco):
+    banco.insert_check("web-223", {"reachable": True, "portal": {"host_s": 90, "pools": []}})
+    assert banco.latest_per_server()[0]["portal"]["host_s"] == 90
+    banco.insert_check("web-223", {"reachable": True})
+    assert banco.history("web-223", 1)[0]["portal"] is None

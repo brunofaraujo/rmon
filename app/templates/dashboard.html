@@ -99,6 +99,7 @@
           {% if carga and carga.n %}<span class="pill {{ 'red' if row.carga_crit else 'amber' }} chip-link" data-href="/jobs#carga" title="Execuções que este servidor não conseguiu nem começar. É falha do servidor, não validação. Clique para ver.">&#9888; {{ cz.carga_texto(carga) }}</span>{% endif %}
           {% set nb = cz.bloqueadas(d.customizacao) %}
           {% if nb %}<span class="pill amber chip-link" data-href="/server/{{ chave }}#customizacoes" title="O Windows marcou como baixadas da internet: o RM não carrega essas customizações neste servidor">&#128274; {{ cz.dlls_texto(nb) }}</span>{% endif %}
+          {% if portal.problemas(d.portal, d.services) %}<span class="pill red chip-link" data-href="/server/{{ chave }}#portal" title="O RM.Host reiniciou depois dos processos do portal (IIS): as APIs podem responder 500 até eles serem reciclados">&#9888; Portal com processo antigo</span>{% endif %}
           {% set bp = row.broker %}
           {% if bp %}<span class="pill red" title="{{ bp.values() | join(' | ') }}">&#9888; Broker do RM incompleto</span>{% endif %}
           {% if d.commit_pct is not none and d.commit_pct >= 80 %}<span class="pill {{ 'red' if d.commit_pct >= 90 else 'amber' }}" title="Memória já reservada pelos programas (RAM + arquivo de paginação). Perto de 100% o Windows recusa memória nova.">Memória reservada {{ d.commit_pct }}%</span>{% endif %}

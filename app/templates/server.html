@@ -232,6 +232,25 @@
   </div>
   {% endif %}
 
+  {% set pools = portal.estado(d.portal) %}
+  {% if pools %}
+  {% set velhos = pools | selectattr("velho") | list %}
+  <div class="panel" id="portal">
+    <h2>Processos do portal (IIS) <span class="src-tag winrm">WinRM</span> <span class="muted small">{% if d.portal.host_inicio %}RM.Host iniciado em {{ d.portal.host_inicio[8:10] }}/{{ d.portal.host_inicio[5:7] }} {{ d.portal.host_inicio[11:16] }}{% else %}RM.Host fora do ar{% endif %}</span></h2>
+    <div class="pills">
+      {% for p in pools %}<span class="pill {{ 'red' if p.velho else 'green' }}" title="Processo {{ p.pid }}"><span class="d"></span>{{ p.nome }}{% if p.inicio %} &middot; desde {{ p.inicio[8:10] }}/{{ p.inicio[5:7] }} {{ p.inicio[11:16] }}{% endif %}{% if p.velho %} &middot; mais antigo que o RM.Host{% endif %}</span>{% endfor %}
+    </div>
+    {% if velhos %}
+    <div class="alert small" style="margin-top:.6rem">
+      <div>&#9888; O RM.Host reiniciou depois desses processos. Enquanto não forem reciclados, as APIs do portal podem responder 500, mesmo com a página abrindo.</div>
+      <div class="muted">{% if portal_reciclar %}O RMon recicla sozinho, sem precisar clicar em nada.{% else %}A reciclagem automática está desligada em Administração: recicle os pools no Gerenciador do IIS.{% endif %}</div>
+    </div>
+    {% else %}
+    <div class="muted small" style="margin-top:.4rem">&#128257; Reciclagem automática: {% if portal_reciclar %}<b>ligada</b>. Quando o RM.Host reinicia, o RMon recicla estes pools em até 2 minutos.{% else %}<b>desligada</b> em Administração.{% endif %}</div>
+    {% endif %}
+  </div>
+  {% endif %}
+
   {% if d.jobrunners and d.jobrunners.count %}
   {% set jr = d.jobrunners %}
   <div class="panel">

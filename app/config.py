@@ -93,6 +93,9 @@ class ServerConfig:
     # Instancia deste no no Incus (VM). No do NLB que trava sem contato e
     # reiniciado por ela (app/incus.py); vazio = fisico, so alerta critico.
     incus_vm: str = ""
+    # Pools do IIS que falam com o RM.Host deste servidor: reciclados sozinhos
+    # quando ficam mais antigos que ele (app/portal.py). Vazio = nada.
+    portal_pools: list[str] = field(default_factory=list)
 
 
 def credential_for(profile: str) -> tuple[str, str]:
@@ -226,6 +229,7 @@ def load_inventory(path: str) -> Inventory:
                 nlb=bool(raw.get("nlb", False)),
                 elastic_host=str(raw.get("elastic_host") or "").strip(),
                 incus_vm=str(raw.get("incus_vm") or "").strip(),
+                portal_pools=[str(p).strip() for p in raw.get("portal_pools") or [] if str(p).strip()],
             )
         )
     ambientes = {str(k): str(v) for k, v in (data.get("environments") or {}).items()}

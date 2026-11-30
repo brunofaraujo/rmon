@@ -11,10 +11,10 @@ from typing import Iterable
 
 from apscheduler.schedulers.background import BackgroundScheduler
 
-from . import customizacao, db, elastic, execution, fontes, inventory, jobstats, manutencao, nlb, notify, packages
+from . import customizacao, db, elastic, execution, fontes, inventory, jobstats, manutencao, nlb, notify, packages, portal
 from . import reinicio
 from . import nomes as exibicao
-from .collector import SEM_RESPOSTA, collect_server, kill_jobrunner, sonda_jobrunners, subir_servicos
+from .collector import SEM_RESPOSTA, collect_server, kill_jobrunner, reciclar_pools, sonda_jobrunners, subir_servicos
 from .collector import jobrunner_settings as collector_jobrunner_settings
 from .collector import nlb_window as collector_nlb_window
 from .config import Inventory, Settings
@@ -112,7 +112,10 @@ DEFAULT_ALERTS = {"disk_pct": 90, "mem_pct": 90, "app_ms": 3000, "jobs_failed": 
                   # sozinho, a qualquer hora, sem limite de tentativas. Nada antes
                   # de boot_iniciar_min de uptime (0 desliga: so avisa); entre as
                   # tentativas, 2, 5, 10, 15 min e dai de teto em teto.
-                  "boot_iniciar_min": 10, "autocorrecao_teto_min": 30}
+                  "boot_iniciar_min": 10, "autocorrecao_teto_min": 30,
+                  # pool do IIS mais antigo que o RM.Host e reciclado sozinho
+                  # (reciclar_portal); 0 = so avisa
+                  "portal_reciclar": 1}
 
 # Problemas que existem para serem VISTOS no painel, nao empurrados no celular.
 # Job que termina com erro e validacao/regra de negocio da aplicacao (dado
@@ -126,7 +129,7 @@ AVISOS = frozenset({"JOBS", "JOBSQL"})
 AGENTE_CARENCIA_S = 10 * 60
 
 # Problemas que pintam o cartao de vermelho (mural e painel).
-CRITICOS = frozenset({"DOWN", "APP", "JOBQUEUE", "JOBFAIL", "JOBCARGA"})
+CRITICOS = frozenset({"DOWN", "APP", "JOBQUEUE", "JOBFAIL", "JOBCARGA", "PORTALVELHO"})
 
 
 def notifica(chave: str) -> bool:
@@ -413,6 +416,7 @@ def problems(r: dict, th: dict, fail_streak: int | None = None,
     p.update(job_problems(jobs, th, fila_hist, p))
     p.update(customizacao.problemas(r.get("customizacao"),
                                     jobs.get("carga") if isinstance(jobs, dict) else None, th))
+    p.update(portal.problemas(r.get("portal"), r.get("services")))
     # divergencias do padrao dos outros servidores (padrao_cluster, gravado na coleta)
     if isinstance(r.get("padrao"), dict):
         p.update({k: str(v) for k, v in r["padrao"].items() if str(k).startswith("PADRAO:")})
@@ -542,6 +546,45 @@ def iniciar_automatico(server, inv: Inventory, r: dict, apos_s: float, agora: fl
         if ok or n <= _AVISAR_ATE or n % _AVISAR_CADA == 0:
             msgs.append("🔧 " + texto)
     return msgs
+
+
+def reciclar_portal(server, inv: Inventory, r: dict, th: dict, agora: float,
+                    desde: dict[str, float], atual: dict[str, str]) -> list[str]:
+    """Pool do IIS mais antigo que o RM.Host e reciclado sozinho (app/portal.py).
+
+    Mesmo passo do guardiao: na hora, e se falhar espera 2, 5, 10 min e dai o
+    teto, sem desistir; host que nao respondeu nao conta tentativa. Reciclar e o
+    que o IIS ja faz por conta propria (o processo antigo termina o que atende).
+    """
+    chave = "PORTALVELHO"
+    if chave not in atual or not _minutos(th, "portal_reciclar"):
+        return []
+    pools = portal.velhos(r.get("portal"))
+    teto_s = _minutos(th, "autocorrecao_teto_min") * 60
+    try:
+        feitas = _tentativas(server.name, chave, desde.get(chave, agora))
+    except Exception:  # noqa: BLE001 - sem saber o que ja foi feito, nao tenta
+        log.exception("portal: sem como ler as tentativas de %s", server.name)
+        return []
+    if not pools or (feitas and agora - feitas[-1] < _espera_s(len(feitas), teto_s)):
+        return []
+    n = len(feitas) + 1
+    res = reciclar_pools(server, inv.winrm, pools)
+    if all(not ok and t.startswith(SEM_RESPOSTA) for ok, t in res.values()):
+        log.info("portal %s: %s (repete no próximo ciclo)", server.name, next(iter(res.values()))[1])
+        return []
+    _tentado[(server.name, chave)].append(agora)
+    ruins = {p: t for p, (ok, t) in res.items() if not ok}
+    if ruins:
+        texto = (f"RMon não conseguiu reciclar no IIS ({n}ª tentativa): "
+                 + "; ".join(f"{p}: {t}" for p, t in ruins.items())
+                 + f" - nova tentativa em {int(_espera_s(n, teto_s) // 60)} min, sem desistir")
+    else:
+        texto = (f"RMon reciclou no IIS: {', '.join(pools)} ({n}ª tentativa). "
+                 "O RM.Host tinha reiniciado e o portal seguia com os processos de antes")
+    db.record_alert(server.name, "acao", chave, texto)
+    log.info("portal %s #%d -> %s", server.name, n, texto)
+    return ["🔧 " + texto] if not ruins or n <= _AVISAR_ATE or n % _AVISAR_CADA == 0 else []
 
 
 def _limiar(th: dict, chave: str) -> float:
@@ -1592,6 +1635,7 @@ def poll_all(inv: Inventory, settings: Settings) -> None:
             msgs.append(f"⏰ segue aberto há {aberto}: {atual[k]}")
         msgs += iniciar_automatico(server, inv, result, _minutos(th, "boot_iniciar_min") * 60, agora,
                                    _minutos(th, "autocorrecao_teto_min") * 60, desde, atual)
+        msgs += reciclar_portal(server, inv, result, th, agora, desde, atual)
         if msgs and notify.enabled():
             notify.send(f"RMonitor — {exibicao.com_ip(nome)}\n" + "\n".join(msgs))
 

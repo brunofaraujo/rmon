@@ -21,7 +21,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import (__version__, customizacao, db, diagnostico, elastic, encerrados, execution, fontes, incus, inventory,
-               jobstats, limite_jr, manutencao, nlb, nomes, notify, packages, scheduler)
+               jobstats, limite_jr, manutencao, nlb, nomes, notify, packages, portal, scheduler)
 from .collector import (jobrunner_alvo, jobrunner_settings, kill_jobrunner, list_sessions,
                         logoff_session, service_action)
 from .config import PAPEIS, load_inventory, load_settings
@@ -583,6 +583,7 @@ def server_detail(request: Request, name: str):
          "jr_kill": {"gb": th.get("jobrunner_kill_gb"), "mb_min": th.get("jobrunner_kill_mb_min"),
                      "min_mb": th.get("jobrunner_kill_min_mb"),
                      "carga_mb": th.get("jobrunner_kill_carga_mb"), "carga_s": th.get("jobrunner_kill_carga_s")},
+         "portal_reciclar": th.get("portal_reciclar"),
          "jr_sonda": _sonda_do_servidor(name),
          "limite_jr": limite_jr.resumo(hist[0].get("limite_jr")),
          "es": _elastic_do_servidor(name, hist[0], th, horas if horas in (24, 168, 720) else 24),
@@ -920,6 +921,7 @@ PROBLEMA_LABEL = {
     "JOBS": "Jobs com erro", "JOBSQL": "Leitura dos jobs",
     "JOBQUEUE": "Fila de jobs parada", "JOBFAIL": "Jobs falhando em bloco",
     "JOBCARGA": "Jobs que não carregam", "DLLBLOQ": "DLL bloqueada pelo Windows",
+    "PORTALVELHO": "Portal com processo antigo",
     # decisoes do NLB (alerts_log.kind = "nlb")
     "drain": "Saiu do balanceamento", "rejoin": "Voltou ao balanceamento",
     "drain_unreachable": "Sem contato: saiu do balanceamento",
@@ -943,6 +945,7 @@ KIND_LABEL = {"raised": "abriu", "resolved": "resolvido", "reminder": "lembrete"
 templates.env.globals["kind_label"] = KIND_LABEL
 templates.env.globals["acao_nlb"] = nlb.ACAO_LABEL
 templates.env.globals["cz"] = customizacao
+templates.env.globals["portal"] = portal
 
 # Acao gravada no audit_log -> texto da tela de auditoria (a chave segue no title)
 AUDIT_LABEL = {
@@ -1242,7 +1245,8 @@ async def admin_config(request: Request):
                              "resumo_hora": _int("resumo_hora", 8, -1, 23),
                              "boot_janela_min": _int("boot_janela_min", 30, 5, 240),
                              "boot_iniciar_min": _int("boot_iniciar_min", 10, 0, 240),
-                             "autocorrecao_teto_min": _int("autocorrecao_teto_min", 30, 5, 240)})
+                             "autocorrecao_teto_min": _int("autocorrecao_teto_min", 30, 5, 240),
+                             "portal_reciclar": _int("portal_reciclar", 1, 0, 1)})
     _apply_ui_globals()
     db.audit(request.session.get("user"), "config_update", None, _ip(request))
     return RedirectResponse("/admin?ok=1", status_code=303)

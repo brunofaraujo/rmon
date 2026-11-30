@@ -14,7 +14,7 @@ import requests
 import winrm
 from winrm.exceptions import WinRMOperationTimeoutError
 
-from . import customizacao, limite_jr
+from . import customizacao, limite_jr, portal
 from .config import ServerConfig, WinRMConfig, credential_for
 
 log = logging.getLogger("rmon.collector")
@@ -155,6 +155,7 @@ if ($brokerFiles.Count -gt 0) {
 }
 $broker = @($broker)
 __CUSTOMIZACAO__
+__PORTAL__
 # Commit charge: TotalVirtualMemorySize e o limite de commit (RAM + pagefile).
 # E esse limite - nao a RAM livre - que estoura com ERROR_COMMITMENT_LIMIT
 # (0x800705AF) e derruba a geracao do broker no meio.
@@ -245,7 +246,7 @@ if (__NLB__) {
     cpu = $cpu; mem_pct = $memPct; mem_total_mb = [math]::Round($memTotal / 1024, 0)
     uptime_sec = [math]::Round($uptime, 0); disks = $disks; services = $services; events = $events
     users_count = $ucount; broker = $broker; commit_pct = $commitPct; jobrunners = $jobrunners
-    nlb = $nlb; limite_jr = $limiteJr; customizacao = $customizacao
+    nlb = $nlb; limite_jr = $limiteJr; customizacao = $customizacao; portal = $portal
 } | ConvertTo-Json -Depth 5 -Compress
 """
 
@@ -390,10 +391,22 @@ def _build_script(server: ServerConfig, defaults: dict[str, Any]) -> str:
         .replace("__JR_TOP__", str(jr_top))
         .replace("__LIMITE_JR__", _PS_LIMITE_JR)
         .replace("__CUSTOMIZACAO__", customizacao.PS_BLOCO)
+        .replace("__PORTAL__", _bloco_portal(server))
         .replace("__LJ_SVC__", _ps_str(limite_jr.SERVICO))
         .replace("__NLB__", "$true" if getattr(server, "nlb", False) else "$false")
         .replace("__RDP_WIN__", str(nlb_window(defaults)))
     )
+
+
+def _pools_validos(server: ServerConfig) -> list[str]:
+    return [p for p in getattr(server, "portal_pools", None) or [] if portal.NOME_OK.fullmatch(p)]
+
+
+def _bloco_portal(server: ServerConfig) -> str:
+    pools = _pools_validos(server)
+    if not pools:
+        return "$portal = $null"
+    return portal.PS_BLOCO.replace("__PORTAL_POOLS__", "@(" + ",".join(_ps_str(p) for p in pools) + ")")
 
 
 def nlb_window(defaults: dict[str, Any] | None) -> int:
@@ -780,6 +793,40 @@ def subir_servicos(server: ServerConfig, wc: WinRMConfig, itens: list[tuple[str,
     return out
 
 
+def reciclar_pools(server: ServerConfig, wc: WinRMConfig, pools: Iterable[str]) -> dict[str, tuple[bool, str]]:
+    """Recicla pools do IIS mais antigos que o RM.Host (app/portal.py).
+
+    So os declarados em `portal_pools` do servidor; o script confere no host se
+    ainda estao velhos. Devolve {pool: (feito, texto)} e nunca levanta excecao.
+    """
+    validos = _pools_validos(server)
+    out: dict[str, tuple[bool, str]] = {p: (False, "pool não declarado neste servidor") for p in pools if p not in validos}
+    alvo = [p for p in pools if p in validos]
+    if not alvo:
+        return out
+    user, pw = credential_for(server.cred)
+    if not user or not pw:
+        return {**out, **{p: (False, f"sem credencial (perfil '{server.cred}')") for p in alvo}}
+    script = (portal.PS_RECICLAR.replace("__POOLS__", ",".join(_ps_str(p) for p in alvo))
+              .replace("__ASSENTA__", str(portal.ASSENTA_S)))
+    try:
+        r = _run_ps_resilient(server.host, wc, user, pw, script, attempts=2, budget_sec=90)
+    except Exception as exc:  # noqa: BLE001
+        motivo = SEM_RESPOSTA + f"{type(exc).__name__}: {exc}"[:200]
+        return {**out, **{p: (False, motivo) for p in alvo}}
+    try:
+        if r.status_code != 0:
+            raise RuntimeError(_decode(r.std_err)[:200] or "WinRM status != 0")
+        feito = {str(d.get("nome")): d for d in _as_list(json.loads(_decode(r.std_out) or "[]"))}
+    except Exception as exc:  # noqa: BLE001
+        motivo = f"{type(exc).__name__}: {exc}"[:200]
+        return {**out, **{p: (False, motivo) for p in alvo}}
+    for p in alvo:
+        d = feito.get(p) or {}
+        out[p] = (bool(d.get("ok")), str(d.get("texto") or "sem retorno")[:180])
+    return out
+
+
 # --- Encerrar um RM.Host.JobRunner que esta estourando a memoria ---
 # O PID vem do formulario, entao o script confere tudo no host antes de matar:
 # o processo existe, ainda e um JobRunner e e o MESMO que a coleta viu (hora de
@@ -1053,7 +1100,7 @@ def collect_server(
         "reachable": False, "cpu": None, "mem_pct": None, "uptime_sec": None,
         "disks": [], "services": [], "events": [], "app_ok": None, "app_ms": None,
         "broker": [], "commit_pct": None, "jobrunners": None, "limite_jr": None,
-        "customizacao": None, "error": None,
+        "customizacao": None, "portal": None, "error": None,
     }
     # Saude HTTP (independe do WinRM)
     result["app_ok"], result["app_ms"] = _check_app_health(server.app_health)
@@ -1092,6 +1139,10 @@ def collect_server(
         if isinstance(cz, dict):
             cz["bloqueadas"] = _as_list(cz.get("bloqueadas"))
             result["customizacao"] = cz
+        pt = data.get("portal")
+        if isinstance(pt, dict):
+            pt["pools"] = _as_list(pt.get("pools"))
+            result["portal"] = pt
         jr = data.get("jobrunners")
         if isinstance(jr, dict):
             jr["top"] = _as_list(jr.get("top"))
