@@ -501,6 +501,27 @@ presas (tela **Sessões**) ou reiniciar o host resolve o sintoma.
 
 ---
 
+## DLL da pasta Custom bloqueada pelo Windows
+
+Sintoma: um job de customização falha com *"Erro ao carregar dados para execução do job"* e
+passa quando o usuário executa de novo (caiu em outro servidor). Aconteceu com o doc.Xpress
+no SRV11 de 25 a 30/11/2026: as DLLs novas foram copiadas de uma pasta com a marca de
+arquivo baixado da internet, e o .NET se recusa a carregá-las.
+
+O RMon mostra no cartão do servidor, no painel **Customizações do RM** da tela do servidor
+(quais DLLs) e em **Jobs** (quais classes não carregaram, onde e desde quando).
+
+Corrigir, no servidor, como administrador, depois de conferir a origem dos arquivos:
+
+```powershell
+Get-ChildItem 'C:	otvs\CorporeRM\RM.Net\Custom\*.dll' | Unblock-File
+```
+
+Se o job ainda falhar, reinicie os RM.Host daquele servidor. **Não** é preciso apagar o
+broker. Para não repetir: rode o `Unblock-File` no pacote antes de copiar as DLLs.
+
+---
+
 ## Broker truncado (customizações não carregam)
 
 Sintoma: depois de instalar um pacote TOTVS, apagar o `_BrokerCustom.dat` e reiniciar o

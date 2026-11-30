@@ -14,7 +14,7 @@ import requests
 import winrm
 from winrm.exceptions import WinRMOperationTimeoutError
 
-from . import limite_jr
+from . import customizacao, limite_jr
 from .config import ServerConfig, WinRMConfig, credential_for
 
 log = logging.getLogger("rmon.collector")
@@ -102,27 +102,28 @@ $brokerFiles = @(__BROKER_FILES__)
 # casa com a lista cai no criterio antigo (qualquer servico dela vale) - assim
 # uma instalacao com nome fora do padrao nao fica sem vigilancia.
 $brokerGen = @(__BROKER_GENERATORS__)
+# Pastas de instalacao do RM: para o broker e para a pasta Custom (customizacao.py).
+# Cada pasta guarda QUEM mora nela: o broker daquela instalacao so tinha de
+# ter sido gerado se um servico DESSA pasta subiu. Servico de outra pasta -
+# ou um vizinho que nem gera broker - nao serve de prova.
+$brokerDirs = @{}
+foreach ($s in $allSvc) {
+    $casa = $false
+    foreach ($p in $svcPatterns) {
+        if ($s.Name -like $p -or $s.DisplayName -like $p) { $casa = $true; break }
+    }
+    if (-not $casa -or (Test-Excluido $s)) { continue }
+    $cmd = "$($s.PathName)".Trim()
+    if ($cmd -match '^\s*"([^"]+)"') { $exe = $matches[1] } else { $exe = ($cmd -split '\s+')[0] }
+    if (-not $exe -or -not (Test-Path -LiteralPath $exe)) { continue }
+    $dir = [System.IO.Path]::GetDirectoryName($exe)
+    if (-not $brokerDirs.ContainsKey($dir)) {
+        $brokerDirs[$dir] = New-Object System.Collections.ArrayList
+    }
+    [void]$brokerDirs[$dir].Add([pscustomobject]@{ name = $s.Name; state = $s.State })
+}
 $broker = New-Object System.Collections.ArrayList
 if ($brokerFiles.Count -gt 0) {
-    # Cada pasta guarda QUEM mora nela: o broker daquela instalacao so tinha de
-    # ter sido gerado se um servico DESSA pasta subiu. Servico de outra pasta -
-    # ou um vizinho que nem gera broker - nao serve de prova.
-    $brokerDirs = @{}
-    foreach ($s in $allSvc) {
-        $casa = $false
-        foreach ($p in $svcPatterns) {
-            if ($s.Name -like $p -or $s.DisplayName -like $p) { $casa = $true; break }
-        }
-        if (-not $casa -or (Test-Excluido $s)) { continue }
-        $cmd = "$($s.PathName)".Trim()
-        if ($cmd -match '^\s*"([^"]+)"') { $exe = $matches[1] } else { $exe = ($cmd -split '\s+')[0] }
-        if (-not $exe -or -not (Test-Path -LiteralPath $exe)) { continue }
-        $dir = [System.IO.Path]::GetDirectoryName($exe)
-        if (-not $brokerDirs.ContainsKey($dir)) {
-            $brokerDirs[$dir] = New-Object System.Collections.ArrayList
-        }
-        [void]$brokerDirs[$dir].Add([pscustomobject]@{ name = $s.Name; state = $s.State })
-    }
     foreach ($d in @($brokerDirs.Keys)) {
         $donos = @($brokerDirs[$d])
         $geradores = New-Object System.Collections.ArrayList
@@ -153,6 +154,7 @@ if ($brokerFiles.Count -gt 0) {
     }
 }
 $broker = @($broker)
+__CUSTOMIZACAO__
 # Commit charge: TotalVirtualMemorySize e o limite de commit (RAM + pagefile).
 # E esse limite - nao a RAM livre - que estoura com ERROR_COMMITMENT_LIMIT
 # (0x800705AF) e derruba a geracao do broker no meio.
@@ -243,7 +245,7 @@ if (__NLB__) {
     cpu = $cpu; mem_pct = $memPct; mem_total_mb = [math]::Round($memTotal / 1024, 0)
     uptime_sec = [math]::Round($uptime, 0); disks = $disks; services = $services; events = $events
     users_count = $ucount; broker = $broker; commit_pct = $commitPct; jobrunners = $jobrunners
-    nlb = $nlb; limite_jr = $limiteJr
+    nlb = $nlb; limite_jr = $limiteJr; customizacao = $customizacao
 } | ConvertTo-Json -Depth 5 -Compress
 """
 
@@ -387,6 +389,7 @@ def _build_script(server: ServerConfig, defaults: dict[str, Any]) -> str:
         .replace("__JR_NAME__", jr_name)
         .replace("__JR_TOP__", str(jr_top))
         .replace("__LIMITE_JR__", _PS_LIMITE_JR)
+        .replace("__CUSTOMIZACAO__", customizacao.PS_BLOCO)
         .replace("__LJ_SVC__", _ps_str(limite_jr.SERVICO))
         .replace("__NLB__", "$true" if getattr(server, "nlb", False) else "$false")
         .replace("__RDP_WIN__", str(nlb_window(defaults)))
@@ -1049,7 +1052,8 @@ def collect_server(
     result: dict[str, Any] = {
         "reachable": False, "cpu": None, "mem_pct": None, "uptime_sec": None,
         "disks": [], "services": [], "events": [], "app_ok": None, "app_ms": None,
-        "broker": [], "commit_pct": None, "jobrunners": None, "limite_jr": None, "error": None,
+        "broker": [], "commit_pct": None, "jobrunners": None, "limite_jr": None,
+        "customizacao": None, "error": None,
     }
     # Saude HTTP (independe do WinRM)
     result["app_ok"], result["app_ms"] = _check_app_health(server.app_health)
@@ -1084,6 +1088,10 @@ def collect_server(
         if isinstance(lj, dict):
             lj["estouros"] = _as_list(lj.get("estouros"))
             result["limite_jr"] = lj
+        cz = data.get("customizacao")
+        if isinstance(cz, dict):
+            cz["bloqueadas"] = _as_list(cz.get("bloqueadas"))
+            result["customizacao"] = cz
         jr = data.get("jobrunners")
         if isinstance(jr, dict):
             jr["top"] = _as_list(jr.get("top"))

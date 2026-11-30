@@ -32,6 +32,8 @@ defaults:                          # aplicados a todos os servidores (sobrescrev
     app_ms: 3000                   # app_health respondendo, porém > 3000ms = "lento"
     jobs_failed: 3                 # AVISO (só na tela) se >= N jobs terminaram com erro na janela
     jobs_all_failed: 10            # ALERTA: N+ execuções na janela e nenhuma com sucesso
+    jobs_carga_min: 2              # ALERTA: N+ jobs que o servidor não conseguiu nem carregar (0 desliga)
+    jobs_carga_janela_min: 720     # por quanto tempo uma dessas falhas conta
     jobs_stuck_min: 30             # janela da fila: minutos sem NENHUMA conclusão e idade
                                    # a partir da qual a execução em andamento conta como presa
     jobs_stuck_jobs: 2             # quantas execuções presas (ou esperando pickup) para alertar
@@ -607,11 +609,30 @@ time a ignorar o canal.
 | `JOBSQL` | o RMon não conseguiu ler os jobs no SQL | **não** | âmbar |
 | `JOBQUEUE` | fila travada: trabalho preso **e** nada concluindo (ver abaixo) | sim | vermelho |
 | `JOBFAIL` | a janela inteira falhou, nenhum sucesso | sim | vermelho |
+| `JOBCARGA` | jobs que o servidor não conseguiu nem **carregar** (ver abaixo) | sim | vermelho |
+| `DLLBLOQ` | DLL da pasta `Custom` bloqueada pelo Windows | sim | âmbar |
 | `DOWN`, `APP`, `svc:*` | servidor/serviço/aplicação fora | sim | vermelho |
 | demais (`MEM`, `DISK`, `COMMIT`, `broker:*`, `APPSLOW`) | capacidade e integridade | sim | âmbar |
 
 Os avisos continuam **registrados** no `alerts_log` e visíveis em `/ocorrencias` — o que
 muda é só o empurrão no celular. A lista está em `scheduler.AVISOS`/`scheduler.CRITICOS`.
+
+### Job que não carrega (`JOBCARGA`) e DLL bloqueada (`DLLBLOQ`)
+
+Dois textos do RM são falha do **servidor**, não validação: *"Erro ao carregar dados para
+execução do job"* e *"Não foi possivel criar a classe de processo"*. O job nem começa,
+porque a customização não carrega ali. O RM encerra essas execuções **sem**
+`DATAINIEXEC` e **sem** `DATAFIMEXEC`, então a contagem de `JOBS` (pela data de fim) não as
+enxerga: `jobstats.carga()` conta pela data de criação, por servidor.
+
+- Alerta com `jobs_carga_min` falhas em `jobs_carga_janela_min`.
+- A falha sai da conta quando um job da mesma classe **começa** na mesma instância
+  (`SERVIDOR`, com a porta) depois dela: o alerta se resolve sozinho com a correção provada.
+- Banco fora no ciclo não resolve o alerta aberto.
+
+`DLLBLOQ` vem da coleta WinRM: DLLs de `<instalação do RM>\Custom` com `Zone.Identifier` de
+zona 3 ou 4, que o .NET recusa (`0x80131515`). Só leitura: o RMon não desbloqueia nada. O
+que fazer está em [OPERACAO.md](OPERACAO.md#dll-da-pasta-custom-bloqueada-pelo-windows).
 
 ### Fila travada (`JOBQUEUE`) — o que precisa ser verdade
 

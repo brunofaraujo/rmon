@@ -21,6 +21,26 @@
   {# O que exige acao vem antes dos numeros: quem abre esta tela pela pilula
      "fila parada" quer saber QUAL job e como para-lo, nao a contagem. #}
   {% if presos %}{{ painel_presos(presos, fila, is_admin) }}{% endif %}
+  {% if carga and carga.hosts %}
+  <div class="panel" id="carga">
+    <h2>&#9888; Jobs que não carregaram <span class="muted small">últimos {{ carga.window_min }} min &middot; falha do servidor, não validação</span></h2>
+    <div class="table-wrap"><table class="tbl">
+      <thead><tr><th>Servidor</th><th>Falhas</th><th>Usuários</th><th>Primeira</th><th>Última</th><th title="Classe do processo no RM">O que não carregou</th></tr></thead>
+      <tbody>
+        {% for host, h in carga.hosts.items() %}
+        <tr><td>{% if h.server %}<a class="linkish srv" href="/server/{{ h.server }}#customizacoes">{{ h.label }}</a><span class="srv-desc">no RM: {{ host }}</span>{% else %}<b>{{ host }}</b><span class="srv-desc">fora do monitoramento</span>{% endif %}</td>
+          <td class="txt-red">{{ h.n }}</td><td>{{ h.usuarios }}</td>
+          <td class="muted small">{{ h.primeira }}</td><td class="muted small">{{ h.ultima }}</td>
+          <td class="small">{% for x in h.classes %}{{ x.classe }} ({{ x.n }}){{ ', ' if not loop.last }}{% endfor %}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table></div>
+    <div class="muted small" style="margin-top:.4rem">O RM não conseguiu nem começar o job nesse servidor. Pedir de novo costuma funcionar porque o job pode cair em outro servidor.
+      Confira as DLLs bloqueadas e o broker na tela do servidor. A falha sai daqui quando um job da mesma classe começa normalmente na mesma instância.</div>
+  </div>
+  {% elif carga and carga.error %}
+  <div class="alert small">Não foi possível ler os jobs que não carregaram: {{ carga.error }}</div>
+  {% endif %}
   <div class="kpis">
     <div class="kpi ok"><div class="val txt-green">{{ pool.ok }}</div><div class="lbl">Concluídos com sucesso</div></div>
     {# Erro de job e validacao/regra de negocio: ambar. O vermelho da tela fica
@@ -63,6 +83,7 @@
       <summary>O que gera alerta aqui</summary>
       <div>
         <p>Job que <b>termina com erro</b> fica registrado e em âmbar, mas não gera alerta: quase sempre é validação ou regra de negócio da aplicação.</p>
+        <p>Gera alerta o job que <b>não carrega</b>: o servidor não conseguiu nem começar, por DLL bloqueada ou customização ausente.</p>
         <p>Gera alerta a <b>fila parada</b> (execuções presas e nenhuma concluída na janela, confirmado em coletas seguidas) e a <b>falha em bloco</b> (muitas execuções e nenhuma com sucesso). Esses sim indicam o RM sem processar.</p>
       </div>
     </details>

@@ -44,6 +44,8 @@
       <div class="metrics-2" style="margin:.6rem 0 1rem">
         {{ campo('jobs_failed', 'Aviso de jobs com erro a partir de', 'Execuções com erro na janela que acendem um aviso em âmbar na tela. Não é enviado ao Telegram.', 1, 1000) }}
         {{ campo('jobs_all_failed', 'Falha em bloco: execuções sem sucesso', 'Tantas execuções na janela e NENHUMA com sucesso: falha em bloco, é enviado.', 1, 1000) }}
+        {{ campo('jobs_carga_min', 'Jobs que não carregam: alertar a partir de', 'Execuções que o servidor não conseguiu nem começar por não carregar a customização (DLL bloqueada, broker incompleto). Não é validação: é enviado. 0 desliga.', 0, 1000) }}
+        {{ campo('jobs_carga_janela_min', 'Jobs que não carregam: período (min)', 'Por quanto tempo uma dessas falhas conta. Ela sai da conta antes disso quando um job da mesma classe começa normalmente na mesma instância.', 30, 10080) }}
         {{ campo('jobs_stuck_min', 'Fila parada depois de (min)', 'Minutos sem nenhuma conclusão; também a idade a partir da qual uma execução em andamento conta como presa', 5, 1440) }}
         {{ campo('jobs_stuck_jobs', 'Execuções presas para alertar', 'Quantas execuções presas (ou com a hora vencida sem ninguém iniciar) para enviar o alerta. Uma sozinha é ruído conhecido do RM.', 1, 1000) }}
         {{ campo('jobs_stuck_checks', 'Coletas seguidas com a fila parada', 'Quantas coletas seguidas vendo a fila parada antes de enviar o alerta', 1, 20) }}

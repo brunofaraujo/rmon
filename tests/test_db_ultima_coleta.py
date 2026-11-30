@@ -60,3 +60,10 @@ def test_usa_o_indice_e_nao_ordena_a_tabela(banco):
         plano = "\n".join(r["QUERY PLAN"] for r in c.execute("EXPLAIN " + banco._ULTIMA_COLETA))
     assert "idx_checks_server_ts" in plano
     assert "Unique" not in plano  # o DISTINCT ON que ordenava tudo
+
+
+def test_customizacao_vai_e_volta_do_banco(banco):
+    banco.insert_check("jobs-222", {"reachable": True, "customizacao": {"total": 238, "n": 7, "bloqueadas": []}})
+    assert banco.latest_per_server()[0]["customizacao"]["n"] == 7
+    banco.insert_check("jobs-222", {"reachable": True})
+    assert banco.history("jobs-222", 1)[0]["customizacao"] is None

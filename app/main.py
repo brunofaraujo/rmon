@@ -20,7 +20,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import (__version__, db, diagnostico, elastic, encerrados, execution, fontes, incus, inventory,
+from . import (__version__, customizacao, db, diagnostico, elastic, encerrados, execution, fontes, incus, inventory,
                jobstats, limite_jr, manutencao, nlb, nomes, notify, packages, scheduler)
 from .collector import (jobrunner_alvo, jobrunner_settings, kill_jobrunner, list_sessions,
                         logoff_session, service_action)
@@ -539,6 +539,9 @@ def dashboard(request: Request):
     estado = db.broker_estado()
     for r in rows:
         nome = r["cfg"].name
+        jobs = (r["data"] or {}).get("jobs")
+        r["carga"] = jobs.get("carga") if isinstance(jobs, dict) else None
+        r["carga_crit"] = "JOBCARGA" in customizacao.problemas(None, r["carga"], th)
         r["broker"] = scheduler.broker_problems(r["data"] or {}, th, ref.get(nome),
                                                 estado.get(nome))
     return templates.TemplateResponse(
@@ -897,8 +900,12 @@ def jobs_page(request: Request):
     # parou de processar. Job que termina com erro nao trava fila nenhuma.
     th = _thresholds()
     fila = jobstats.queue(None, th.get("jobs_stuck_min", 30), th.get("jobs_orphan_min", 360))
+    # Jobs que o RM nao conseguiu nem carregar: falha do servidor, por servidor
+    carga = jobstats.carga(th.get("jobs_carga_janela_min", 720))
+    for host, h in ((carga or {}).get("hosts") or {}).items():
+        h["server"], h["label"] = hostmap.get(host, (None, None))
     return templates.TemplateResponse(
-        "jobs.html", {"request": request, "pool": pool, "fila": fila,
+        "jobs.html", {"request": request, "pool": pool, "fila": fila, "carga": carga,
                       "presos": _jobs_presos((fila or {}).get("items")),
                       "encerrados": encerrados.historico(inv),
                       "is_admin": _role(request) == "admin",
@@ -912,6 +919,7 @@ PROBLEMA_LABEL = {
     "MEM": "Memória", "DISK": "Disco", "COMMIT": "Memória reservada",
     "JOBS": "Jobs com erro", "JOBSQL": "Leitura dos jobs",
     "JOBQUEUE": "Fila de jobs parada", "JOBFAIL": "Jobs falhando em bloco",
+    "JOBCARGA": "Jobs que não carregam", "DLLBLOQ": "DLL bloqueada pelo Windows",
     # decisoes do NLB (alerts_log.kind = "nlb")
     "drain": "Saiu do balanceamento", "rejoin": "Voltou ao balanceamento",
     "drain_unreachable": "Sem contato: saiu do balanceamento",
@@ -934,6 +942,7 @@ KIND_LABEL = {"raised": "abriu", "resolved": "resolvido", "reminder": "lembrete"
               "nlb": "balanceamento", "reinicio": "reinício"}
 templates.env.globals["kind_label"] = KIND_LABEL
 templates.env.globals["acao_nlb"] = nlb.ACAO_LABEL
+templates.env.globals["cz"] = customizacao
 
 # Acao gravada no audit_log -> texto da tela de auditoria (a chave segue no title)
 AUDIT_LABEL = {
@@ -1220,6 +1229,8 @@ async def admin_config(request: Request):
                              "jobs_stuck_checks": _int("jobs_stuck_checks", 3, 1, 20),
                              "jobs_orphan_min": _int("jobs_orphan_min", 360, 30, 10080),
                              "jobs_all_failed": _int("jobs_all_failed", 10, 1, 1000),
+                             "jobs_carga_min": _int("jobs_carga_min", 2, 0, 1000),
+                             "jobs_carga_janela_min": _int("jobs_carga_janela_min", 720, 30, 10080),
                              "jobrunner_warn_gb": _int("jobrunner_warn_gb", 4, 0, 512),
                              "jobrunner_gb": _int("jobrunner_gb", 8, 0, 512),
                              "jobrunner_kill_gb": _int("jobrunner_kill_gb", 4, 0, 512),

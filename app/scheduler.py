@@ -11,7 +11,7 @@ from typing import Iterable
 
 from apscheduler.schedulers.background import BackgroundScheduler
 
-from . import db, elastic, execution, fontes, inventory, jobstats, manutencao, nlb, notify, packages
+from . import customizacao, db, elastic, execution, fontes, inventory, jobstats, manutencao, nlb, notify, packages
 from . import reinicio
 from . import nomes as exibicao
 from .collector import SEM_RESPOSTA, collect_server, kill_jobrunner, sonda_jobrunners, subir_servicos
@@ -85,6 +85,11 @@ DEFAULT_ALERTS = {"disk_pct": 90, "mem_pct": 90, "app_ms": 3000, "jobs_failed": 
                   "jobs_orphan_min": 360,
                   # falhas na janela SEM nenhum sucesso = falha em bloco
                   "jobs_all_failed": 10,
+                  # execucoes que o RM nao conseguiu nem carregar (jobstats.carga)
+                  # para alertar, e a janela em que elas contam. A janela atravessa
+                  # a noite (doc.Xpress roda das 8h as 21h), senao o alerta
+                  # fecharia e reabriria todo dia. 0 execucoes desliga.
+                  "jobs_carga_min": 2, "jobs_carga_janela_min": 720,
                   # memoria privada de UM RM.Host.JobRunner, em GB: aviso
                   # precoce e critico (ver jobrunner_problems)
                   "jobrunner_warn_gb": 4, "jobrunner_gb": 8,
@@ -121,7 +126,7 @@ AVISOS = frozenset({"JOBS", "JOBSQL"})
 AGENTE_CARENCIA_S = 10 * 60
 
 # Problemas que pintam o cartao de vermelho (mural e painel).
-CRITICOS = frozenset({"DOWN", "APP", "JOBQUEUE", "JOBFAIL"})
+CRITICOS = frozenset({"DOWN", "APP", "JOBQUEUE", "JOBFAIL", "JOBCARGA"})
 
 
 def notifica(chave: str) -> bool:
@@ -404,7 +409,10 @@ def problems(r: dict, th: dict, fail_streak: int | None = None,
                        "nesse ponto o RM.Host falha ao gerar o broker (0x800705AF)")
     p.update(broker_problems(r, th, broker_ref, broker_estavel))
     p.update(jobrunner_problems(r.get("jobrunners"), th))
-    p.update(job_problems(r.get("jobs"), th, fila_hist, p))
+    jobs = r.get("jobs")
+    p.update(job_problems(jobs, th, fila_hist, p))
+    p.update(customizacao.problemas(r.get("customizacao"),
+                                    jobs.get("carga") if isinstance(jobs, dict) else None, th))
     # divergencias do padrao dos outros servidores (padrao_cluster, gravado na coleta)
     if isinstance(r.get("padrao"), dict):
         p.update({k: str(v) for k, v in r["padrao"].items() if str(k).startswith("PADRAO:")})
@@ -1446,6 +1454,23 @@ def batimento(nomes_es: dict, vistos_es: dict, es_ativo: bool,
             for s in servidores}
 
 
+def anexar_carga(server, result: dict, carga: dict | None, anterior: dict[str, str]) -> None:
+    """Poe em `jobs.carga` o que este executor nao conseguiu carregar (jobstats.carga).
+
+    Banco fora neste ciclo nao "resolve" o alerta aberto: sem leitura, o texto
+    anterior vale (`mantido`).
+    """
+    jobs = result.get("jobs")
+    if not isinstance(jobs, dict) or carga is None:
+        return
+    if carga.get("error"):
+        aberto = anterior.get("JOBCARGA")
+        jobs["carga"] = {"error": carga["error"], **({"mantido": aberto} if aberto else {})}
+        return
+    host = str((server.jobs or {}).get("servidor") or "").upper()
+    jobs["carga"] = (carga.get("hosts") or {}).get(host)
+
+
 def poll_all(inv: Inventory, settings: Settings) -> None:
     if not inv.servers:
         return
@@ -1469,6 +1494,13 @@ def poll_all(inv: Inventory, settings: Settings) -> None:
                     jb.get("servidor"), th.get("jobs_stuck_min", 30),
                     th.get("jobs_orphan_min", 360))
         coletas.append((server, result))
+    # Uma leitura so para todos os executores, e depois das coletas: banco lento
+    # nao pode atrasar o encerramento automatico do JobRunner.
+    if any(s.jobs for s in inv.servers):
+        carga = jobstats.carga(th.get("jobs_carga_janela_min", 720))
+        for server, result in coletas:
+            if server.jobs:
+                anexar_carga(server, result, carga, _last.get(server.name) or {})
 
     # Elasticsearch (opcional): contagens de RDP do NLB e JobRunner de host
     # sem WinRM. Antes de gravar, para o painel e o alerta verem o mesmo dado.
