@@ -52,6 +52,7 @@ defaults:
     # ausente) NAO e validacao: notifica a partir de N falhas na janela. 0 desliga.
     jobs_carga_min: 2
     jobs_carga_janela_min: 720
+    portal_reciclar: 1
     # Fila travada != fila quieta. Para alertar, precisam valer as tres coisas:
     # nenhuma conclusao em `jobs_stuck_min`, pelo menos `jobs_stuck_jobs`
     # execucoes presas (em andamento ha mais de `jobs_stuck_min`) ou com a hora

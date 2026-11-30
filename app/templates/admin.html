@@ -38,6 +38,7 @@
         {{ campo('boot_janela_min', 'Marcar "não subiu após o reboot" até (min)', 'Serviço de início automático que aparece parado até tantos minutos depois do boot ganha a etiqueta "não subiu após o reboot"', 5, 240) }}
         {{ campo('boot_iniciar_min', 'Religar serviços só após o boot + (min)', 'O RMon religa sozinho, a qualquer hora e sem limite de tentativas, todo serviço monitorado que parar (RM.Host, agente do Elastic, serviços fixos do inventário). Ele espera o servidor estar ligado há pelo menos tantos minutos, para o boot terminar. 0 desliga (só avisa).', 0, 240) }}
         {{ campo('autocorrecao_teto_min', 'Intervalo máximo entre tentativas (min)', 'O RMon tenta de novo em 2, 5, 10 e 15 min e depois nunca espera mais do que isso entre uma tentativa e outra', 5, 240) }}
+        {{ campo('portal_reciclar', 'Reciclar o portal após reinício do RM.Host', 'Processo do portal (pool do IIS) mais antigo que o RM.Host deixa as APIs respondendo 500. Com 1, o RMon recicla sozinho os pools declarados em portal_pools no inventário. 0 só avisa.', 0, 1) }}
       </div>
 
       <h2>Jobs do RM</h2>

@@ -233,6 +233,24 @@ de alguém ter parado sem janela de manutenção, volta. Ficam de fora só o ser
   deram certo e uma a cada 6. A conta fica no banco, então um restart do RMon não recomeça do zero.
 - `boot_iniciar_min: 0` (em /admin) volta a só avisar.
 
+### Portal com processo antigo (`PORTALVELHO`)
+
+O RM.Host ativa os serviços sob demanda. Reiniciado, o `w3wp` que já estava no ar continua
+chamando endereços que o host novo não tem, e as APIs do portal respondem **500**
+(`EndpointNotFoundException`) até o pool ser reciclado. A página é estática e segue 200, então
+a checagem HTTP não vê. Foi assim em 17/11, 25/11 (quase 2 h) e 30/11/2026.
+
+- Só em servidor com `portal_pools` no `servers.yaml`, e só para esses pools.
+- A cada coleta o RMon compara a idade do processo de cada pool com a do RM.Host. Pool de antes
+  (ou nascido no primeiro minuto) do RM.Host abre o alerta crítico `PORTALVELHO`, qualquer que
+  tenha sido a causa do reinício.
+- Na mesma coleta ele **recicla os pools** (`appcmd recycle apppool`) e registra na linha do tempo.
+  Com a coleta de 60 s, leva até 2 min depois de o RM.Host subir. Quem está logado no portal pode
+  precisar entrar de novo.
+- Se falhar, tenta de novo em 2, 5, 10 min e daí `autocorrecao_teto_min`, sem desistir.
+- Não age com o RM.Host parado ou subindo, nem com o servidor em manutenção (age quando ela termina).
+- `portal_reciclar: 0` (em /admin) volta a só avisar.
+
 ### Agente do Elastic
 
 O `Elastic Agent` é vigiado em todo servidor que o tiver instalado (`defaults.agent_patterns`,
