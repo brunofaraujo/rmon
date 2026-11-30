@@ -507,6 +507,88 @@ def queue(servidor: str | None = None, parada_min: int = 30,
         return _fila_vazia(parada_min, residuo_min, f"{type(exc).__name__}: {exc}"[:150])
 
 
+# Execucao que o RM nao conseguiu nem comecar: faltou a classe ou os parametros
+# dela no servidor (customizacao ausente, broker incompleto, DLL bloqueada). O "_"
+# casa a letra acentuada em qualquer colacao. O RM encerra essas sem DATAINIEXEC
+# nem DATAFIMEXEC - por isso a conta de erros (query/pool_summary), que filtra
+# pela data de fim, nunca as viu.
+_TEXTOS_CARGA = ("Erro ao carregar dados para execu__o do job%",
+                 "N_o foi poss_vel criar a classe de processo%")
+CARGA_MAX = 500
+
+
+def carga(janela_min: int = 720) -> dict[str, Any] | None:
+    """Jobs que nao carregaram na janela, por servidor que tentou executar.
+
+    {"hosts": {"SRV11": {"n", "usuarios", "classes", "primeira", "ultima",
+    "window_min"}}, "error", "window_min"}; None sem SQL configurado. Com `error`,
+    `hosts` vazio quer dizer "nao sei", nao "nenhum".
+
+    A falha sai da conta assim que um job da mesma classe COMECA na mesma
+    instancia (SERVIDOR, com a porta) depois dela: e a prova de que carregou, e
+    o alerta se resolve sem esperar a janela. Pela instancia, e nao pelo host,
+    porque o RM.Host.Service pode estar bom e o Service1 nao.
+    """
+    w = _minutos(janela_min, 720)
+    vazio: dict[str, Any] = {"hosts": {}, "error": None, "window_min": w}
+    try:
+        conn = _connect()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("jobstats.carga: %s", exc)
+        return {**vazio, "error": f"{type(exc).__name__}: {exc}"[:150]}
+    if conn is None:
+        return None
+    try:
+        cur = conn.cursor()
+        if not _tem(cur, "SERVIDOR", "TEXTOSTATUS", "DATAINIEXEC", "RECCREATEDON", "RECCREATEDBY"):
+            return {**vazio, "error": "GJOBXEXECUCAO sem as colunas esperadas nesta versão do RM"}
+        cur.execute(
+            f"""SELECT TOP {CARGA_MAX} E.SERVIDOR, J.CLASSEPROCESSO, E.RECCREATEDBY,
+                       CONVERT(varchar(19), E.RECCREATEDON, 120)
+                  FROM dbo.GJOBXEXECUCAO E LEFT JOIN dbo.GJOBX J ON J.IDJOB = E.IDJOB
+                 WHERE E.RECCREATEDON >= DATEADD(minute, -{w}, GETDATE())
+                   AND E.STATUS IN (5, 7) AND E.DATAINIEXEC IS NULL
+                   AND (E.TEXTOSTATUS LIKE %s OR E.TEXTOSTATUS LIKE %s)
+                 ORDER BY E.RECCREATEDON DESC""", _TEXTOS_CARGA)
+        falhas = cur.fetchall()
+        partiu: dict[tuple[str, str], str] = {}
+        if falhas:
+            cur.execute(
+                f"""SELECT E.SERVIDOR, J.CLASSEPROCESSO, CONVERT(varchar(19), MAX(E.DATAINIEXEC), 120)
+                      FROM dbo.GJOBXEXECUCAO E JOIN dbo.GJOBX J ON J.IDJOB = E.IDJOB
+                     WHERE E.DATAINIEXEC >= DATEADD(minute, -{w}, GETDATE())
+                     GROUP BY E.SERVIDOR, J.CLASSEPROCESSO""")
+            partiu = {(str(s or "").upper(), str(c or "").strip().upper()): str(q or "")
+                      for s, c, q in cur.fetchall()}
+    except Exception as exc:  # noqa: BLE001
+        log.warning("jobstats.carga: %s", exc)
+        return {**vazio, "error": f"{type(exc).__name__}: {exc}"[:150]}
+    finally:
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+    juntos: dict[str, dict[str, Any]] = {}
+    for servidor, classe, usuario, quando in falhas:
+        classe = str(classe or "").strip()
+        if partiu.get((str(servidor or "").upper(), classe.upper()), "") > str(quando or ""):
+            continue
+        host = str(servidor or "").split(":")[0].strip().upper()
+        if not host:
+            continue
+        h = juntos.setdefault(host, {"quando": [], "quem": set(), "classes": {}})
+        h["quando"].append(str(quando or ""))
+        h["quem"].add(str(usuario or "").strip().lower())
+        rotulo = classe or "sem classe"
+        h["classes"][rotulo] = h["classes"].get(rotulo, 0) + 1
+    return {**vazio, "hosts": {
+        host: {"n": len(h["quando"]), "usuarios": len(h["quem"] - {""}),
+               "classes": [{"classe": c, "n": n}
+                           for c, n in sorted(h["classes"].items(), key=lambda x: (-x[1], x[0]))],
+               "primeira": min(h["quando"]), "ultima": max(h["quando"]), "window_min": w}
+        for host, h in juntos.items()}}
+
+
 def execucao_aberta(idjob: Any, idexec: Any = None) -> dict[str, Any] | None:
     """A execucao ainda esta aberta, e em que processo? Lida na hora, no banco.
 

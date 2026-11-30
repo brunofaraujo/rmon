@@ -210,6 +210,28 @@
   </div>
   {% endif %}
 
+  {% if d.customizacao and d.customizacao.total is not none %}
+  {% set c = d.customizacao %}
+  {% set nb = cz.bloqueadas(c) %}
+  <div class="panel" id="customizacoes">
+    <h2>Customizações do RM <span class="src-tag winrm">WinRM</span> <span class="muted small">DLLs da pasta Custom, dentro da instalação do RM</span></h2>
+    <div class="pills">
+      {% if nb %}<span class="pill amber"><span class="d"></span>{{ nb }} de {{ c.total }} {{ 'DLL bloqueada' if c.total == 1 else 'DLLs bloqueadas' }} pelo Windows</span>
+      {% else %}<span class="pill green"><span class="d"></span>{{ c.total }} {{ 'DLL' if c.total == 1 else 'DLLs' }}, nenhuma bloqueada</span>{% endif %}
+      {% for b in c.bloqueadas or [] %}<span class="pill" title="{{ b.pasta }}">{{ b.nome }}</span>{% endfor %}
+      {% if nb > (c.bloqueadas or []) | length %}<span class="pill">e mais {{ nb - (c.bloqueadas or []) | length }}</span>{% endif %}
+    </div>
+    {% if nb %}
+    <div class="alert small" style="margin-top:.6rem">
+      <div>&#9888; Esses arquivos têm a marca de baixados da internet, e o .NET se recusa a carregá-los (erro 0x80131515). Os jobs e as telas que dependem deles falham <b>só neste servidor</b>.</div>
+      <div class="muted">Para corrigir, confira a origem dos arquivos e rode no servidor, como administrador:
+        <code>Get-ChildItem '{{ c.bloqueadas[0].pasta if c.bloqueadas else '' }}\*.dll' | Unblock-File</code>.
+        Se o job ainda falhar, reinicie os RM.Host. Não é preciso apagar o broker.</div>
+    </div>
+    {% endif %}
+  </div>
+  {% endif %}
+
   {% if d.jobrunners and d.jobrunners.count %}
   {% set jr = d.jobrunners %}
   <div class="panel">
