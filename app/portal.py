@@ -59,7 +59,8 @@ if ($portalPools.Count -gt 0) {
 }
 """
 
-# So ASCII no script (o texto volta na codificacao do console). Confere de novo no servidor antes de cada reciclagem: o WinRM pode rodar o
+# So ASCII: o texto volta na codificacao do console do servidor.
+# Confere de novo no servidor antes de cada reciclagem: o WinRM pode rodar o
 # script duas vezes, e na segunda o pool ja e novo.
 PS_RECICLAR = r"""
 $appcmd = "$env:windir\System32\inetsrv\appcmd.exe"
