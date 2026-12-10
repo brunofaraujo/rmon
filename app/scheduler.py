@@ -158,7 +158,7 @@ def notifica(chave: str) -> bool:
 
 def critico(chave: str) -> bool:
     """Este problema e vermelho (vs. ambar/aviso)?"""
-    return (chave.startswith(("svc:", "jobrunner-crit:", "DISK:")) or chave in CRITICOS
+    return (chave.startswith(("svc:", "jobrunner-crit:")) or chave in CRITICOS
             or sqlmon.critico(chave))
 
 
@@ -460,20 +460,12 @@ def problems(r: dict, th: dict, fail_streak: int | None = None,
     mem = r.get("mem_pct")
     if mem is not None and mem >= th["mem_pct"]:
         p["MEM"] = f"memória em {mem}%"
+    # So o disco principal (C:) alerta, em todos os servidores, bancos inclusive:
+    # decisao do Bruno em 10/12/2026. Os arquivos dos bancos .60 e .7 estao no C:.
     disks = r.get("disks") or []
-    if r.get("sql"):
-        # Servidor de banco: o arquivo de dados ou de log pode estar em qualquer
-        # volume, e o que enche e justamente o que nao e o C:.
-        for d in disks:
-            if (d.get("used_pct") or 0) >= th["disk_pct"]:
-                letra = str(d.get("drive") or "?").rstrip(":")
-                p[f"DISK:{letra}"] = (f"disco {d.get('drive')} em {d.get('used_pct')}% "
-                                      f"({d.get('free_gb')} GB livres)")
-    else:
-        main = next((d for d in disks if str(d.get("drive", "")).upper().startswith("C")),
-                    disks[0] if disks else None)
-        if main and (main.get("used_pct") or 0) >= th["disk_pct"]:
-            p["DISK"] = f"disco {main.get('drive')} em {main.get('used_pct')}%"
+    main = next((d for d in disks if str(d.get("drive", "")).upper().startswith("C")), disks[0] if disks else None)
+    if main and (main.get("used_pct") or 0) >= th["disk_pct"]:
+        p["DISK"] = f"disco {main.get('drive')} em {main.get('used_pct')}%"
     if r.get("app_ok") is True and r.get("app_ms") is not None and r["app_ms"] > th["app_ms"]:
         p["APPSLOW"] = f"aplicação RM lenta: respondeu em {r['app_ms']} ms"
     commit = r.get("commit_pct")
