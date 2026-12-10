@@ -659,3 +659,34 @@ def test_falha_ao_encerrar_vai_ao_canal_uma_vez(ambiente, encerrar, monkeypatch)
     segunda = "\n".join(ambiente.ciclo(**ok(jobrunners=jr_de(4400))))
     assert "NÃO conseguiu encerrar" in primeira and "Acesso negado" in primeira
     assert "NÃO conseguiu encerrar" not in segunda
+
+
+def manual34(status1="Stopped", status0="Running"):
+    """fin-sge-app-34 em 10/12/2026: os dois RM.Host em Manual desde a instalacao de 25/11."""
+    return ok(uptime_sec=40_000, services=[
+        {"name": "RM.Host.Service", "status": status0, "src": "auto", "start": "Manual"},
+        {"name": "RM.Host.Service1", "status": status1, "src": "auto", "start": "Manual"}])
+
+
+def test_incidente_34_instancia_manual_alerta_e_sobe(ambiente, partidas):
+    msgs = ambiente.ciclo(**manual34())
+    assert ("raised", "svc:RM.Host.Service1") in kinds(ambiente.banco)
+    assert any("início manual" in m for m in msgs)
+    assert partidas.chamadas == []        # pode ser o intervalo entre parar uma e a outra
+    ambiente.passar(0.05)
+    assert partidas.chamadas == []
+    ambiente.ciclo(**manual34())
+    assert partidas.chamadas == []
+    ambiente.passar(0.04)                 # 5,4 min parada com a irma no ar
+    msgs = ambiente.ciclo(**manual34())
+    assert partidas.chamadas == ["RM.Host.Service1"]
+    assert any("em início manual, com o RM.Host.Service no ar" in m for m in msgs)
+    ambiente.passar(0.02)
+    msgs = ambiente.ciclo(**manual34(status1="Running"))
+    assert any("resolvido" in m for m in msgs)
+
+
+def test_instalacao_a_mao_com_as_duas_paradas_nao_e_tocada(ambiente, partidas):
+    msgs = ambiente.ciclo(**manual34(status0="Stopped"))
+    assert msgs == []
+    assert partidas.chamadas == []

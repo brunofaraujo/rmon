@@ -251,6 +251,8 @@ def service_down(s: dict) -> bool:
     """
     if (s.get("status") or "") == "Running":
         return False
+    if s.get("irma_no_ar"):
+        return True          # ver marcar_instancia_manual
     if s.get("src") in ("auto", "agente"):
         return str(s.get("start") or "").strip().lower().startswith("auto")
     return True
@@ -311,6 +313,39 @@ def service_groups(services: list[dict] | None) -> list[dict]:
     return sorted(saida, key=lambda g: g["family"].lower())
 
 
+def marcar_instancia_manual(r: dict) -> None:
+    """Marca (`irma_no_ar` = nome da irma) a instancia parada em inicio Manual
+    cuja irma da mesma familia (service_family) esta no ar.
+
+    fin-sge-app-34, 25/11 a 10/12/2026: a instalacao do VTEX deixou os dois
+    RM.Host em inicio Manual. No reboot de 09/12 23:12 so o RM.Host.Service
+    voltou (alguem o subiu); o RM.Host.Service1 ficou parado e, por ser Manual,
+    contava como "parado de proposito" - sem alerta, sem guardiao. O NLB exige
+    as duas instancias no ar para devolver o no, entao o .34 ficou fora do
+    balanceamento a noite toda e o .190 chegou a 98% de RAM com 40 usuarios.
+
+    Meia aplicacao no ar nao e decisao de ninguem: quem para de proposito (o
+    instalador da TOTVS, a manutencao) para a familia inteira. Por isso so
+    conta a parada com uma irma rodando; as duas paradas em Manual seguem
+    sendo respeitadas. Desabilitado e NOT_FOUND ficam de fora.
+    """
+    auto = [s for s in (r.get("services") or []) if s.get("src") == "auto" and s.get("name")]
+    no_ar: dict[str, str] = {}
+    for s in auto:
+        if (s.get("status") or "") == "Running":
+            no_ar.setdefault(service_family(s["name"]), s["name"])
+    servicos = []
+    for s in r.get("services") or []:
+        inicio = str(s.get("start") or "").strip().lower()
+        irma = no_ar.get(service_family(s.get("name"))) if s.get("src") == "auto" else None
+        if (irma and irma != s.get("name") and (s.get("status") or "") not in ("Running", "NOT_FOUND")
+                and not inicio.startswith(("auto", "disab"))):
+            s = {**s, "irma_no_ar": irma}
+        servicos.append(s)
+    if "services" in r:
+        r["services"] = servicos
+
+
 def marcar_pos_boot(r: dict, desde: dict[str, float], agora: float, janela_s: float,
                     boot_anterior: float | None = None) -> float | None:
     """Marca na coleta (`nao_subiu` = epoch do boot) o servico automatico que
@@ -368,6 +403,9 @@ def texto_servico(s: dict) -> str:
     texto = f"{tipo} {s['name']} {status_servico(s.get('status'))}"
     if s.get("nao_subiu"):
         texto += f" (início automático: não subiu após o reboot de {manutencao.hora(s['nao_subiu'])})"
+    elif s.get("irma_no_ar"):
+        texto += (f" (início manual: não sobe sozinho depois de reiniciar, "
+                  f"e o {s['irma_no_ar']} está no ar)")
     return texto
 
 
@@ -514,6 +552,10 @@ def iniciar_automatico(server, inv: Inventory, r: dict, apos_s: float, agora: fl
               and not inicio.startswith("disab")):
             st = str(s.get("status"))
             acao = "start"
+            if s.get("irma_no_ar") and agora - desde.get(chave, agora) < _PENDENTE_S:
+                # quem para a mao para uma instancia de cada vez: 5 min parada
+                # com a irma no ar ja nao e o intervalo entre as duas
+                continue
             if "Pending" in st:
                 if agora - desde.get(chave, agora) < _PENDENTE_S:
                     continue         # o Windows ainda esta mexendo nele
@@ -525,6 +567,8 @@ def iniciar_automatico(server, inv: Inventory, r: dict, apos_s: float, agora: fl
                 ref = desde.get(chave, agora)
                 motivo = (f"preso em {st} desde {manutencao.hora(ref)}" if acao == "restart"
                           else f"parado desde {manutencao.hora(ref)}")
+                if s.get("irma_no_ar"):
+                    motivo += f", em início manual, com o {s['irma_no_ar']} no ar"
             alvos.append((s, chave, acao, ref, motivo))
     agora_vai = []
     for s, chave, acao, ref, motivo in alvos:
@@ -1583,6 +1627,7 @@ def poll_all(inv: Inventory, settings: Settings) -> None:
     _marcar_sondaveis(coletas)
     janela_boot = _minutos(th, "boot_janela_min") * 60
     for server, result in coletas:
+        marcar_instancia_manual(result)
         boot = marcar_pos_boot(result, _desde.get(server.name) or {}, _agora(), janela_boot,
                                _boot.get(server.name))
         if boot is not None:

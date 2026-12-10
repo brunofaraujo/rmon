@@ -680,3 +680,56 @@ def test_agente_do_elastic_ja_parado_antes_nao_confirma_reset():
                            "es_last": T0 - 3 * 86400}}}
     d, _ = ciclos_sem_contato(c, st, T0, 3)
     assert kinds(d) == ["unreachable_crit"] and "já não recebia dados" in d[0]["msg"]
+
+
+# ------------------------------------------------------------- fora e preso (.34, 09-10/12/2026)
+
+def test_fora_e_preso_avisa_uma_vez_depois_de_15_min():
+    """O .34 ficou fora de 09/12 23:12 a 10/12 10:33 esperando o RM.Host.Service sem ninguem saber."""
+    c = cfg(mode="auto", rejoin_unowned=True)
+    v = no("n1", status=1005, users=0, auth=0, sess=0, rm=False, commit=10)
+    d, st = rodar([v] + saudaveis(), {}, c, T0)
+    assert d == []
+    d, st = rodar([v] + saudaveis(), st, c, T0 + 14 * MIN)
+    assert d == []
+    d, st = rodar([v] + saudaveis(), st, c, T0 + 15 * MIN)
+    assert kinds(d) == ["out_blocked"] and d[0]["notify"]
+    assert "há 15 min e não volta sozinho" in d[0]["msg"]
+    assert "RM.Host fora do ar: RM.Host.Service" in d[0]["msg"]
+    d, st = rodar([v] + saudaveis(), st, c, T0 + 3 * 60 * MIN)
+    assert d == []                                    # uma mensagem por episodio
+    # o servico voltou: reingressa e o proximo episodio avisa de novo
+    ok_ = no("n1", status=1005, users=0, auth=0, sess=0, commit=10)
+    d, st = rodar([ok_] + saudaveis(), st, c, T0 + 4 * 60 * MIN)
+    d, st = rodar([ok_] + saudaveis(), st, c, T0 + 4 * 60 * MIN + 10 * MIN)
+    assert kinds(d) == ["rejoin"]
+    d, st = rodar([no("n1")] + saudaveis(), st, c, T0 + 5 * 60 * MIN)
+    assert st["nodes"]["n1"]["fora_desde"] is None
+    d, st = rodar([v] + saudaveis(), st, c, T0 + 6 * 60 * MIN)
+    d, st = rodar([v] + saudaveis(), st, c, T0 + 6 * 60 * MIN + 15 * MIN)
+    assert kinds(d) == ["out_blocked"]
+
+
+def test_fora_mas_apto_nao_e_preso():
+    """Fora e pronto para voltar (so esperando os 10 min) nao vira mensagem de preso."""
+    c = cfg(mode="alert", rejoin_unowned=True)
+    v = no("n1", status=1005, users=0, auth=0, sess=0, commit=10)
+    d, st = rodar([v] + saudaveis(), {}, c, T0)
+    d, st = rodar([v] + saudaveis(), st, c, T0 + 30 * MIN)
+    assert "out_blocked" not in kinds(d)
+
+
+def test_fora_em_manutencao_nao_e_preso():
+    c = cfg(mode="auto", rejoin_unowned=True, hold=["n1"])
+    v = no("n1", status=1005, users=0, auth=0, sess=0, rm=False, commit=10)
+    d, st = rodar([v] + saudaveis(), {}, c, T0)
+    d, st = rodar([v] + saudaveis(), st, c, T0 + 60 * MIN)
+    assert d == []
+
+
+def test_aviso_de_preso_desligado():
+    c = cfg(mode="auto", rejoin_unowned=True, out_blocked_min=0)
+    v = no("n1", status=1005, users=0, auth=0, sess=0, rm=False, commit=10)
+    d, st = rodar([v] + saudaveis(), {}, c, T0)
+    d, st = rodar([v] + saudaveis(), st, c, T0 + 60 * MIN)
+    assert d == []
