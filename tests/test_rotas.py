@@ -486,5 +486,4 @@ def test_painel_mostra_a_linha_do_banco(com_banco):
 
 def test_rotulos_das_chaves_sql():
     assert main._problema_label("SQLBKPRM:CorporeRM_SGE") == "Backup do banco do RM CorporeRM_SGE"
-    assert main._problema_label("DISK:E") == "Disco E:"
     assert main._problema_label("SQLBLOQ") == "Bloqueio no banco"

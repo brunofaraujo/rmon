@@ -252,13 +252,14 @@ def _th():
     return dict(scheduler.DEFAULT_ALERTS)
 
 
-def test_disco_todos_volumes_no_banco():
-    disks = [{"drive": "C:", "used_pct": 40, "free_gb": 1000}, {"drive": "E:", "used_pct": 95, "free_gb": 50}]
-    r = {"reachable": True, "disks": disks, "services": [], "sql": {"erro": None}}
-    p = scheduler.problems(r, _th())
-    assert "DISK:E" in p and "DISK" not in p and scheduler.critico("DISK:E") and scheduler.notifica("DISK:E")
-    sem_sql = scheduler.problems({"reachable": True, "disks": disks, "services": []}, _th())
-    assert "DISK" not in sem_sql and "DISK:E" not in sem_sql      # fora dos bancos, so o C: conta
+@pytest.mark.parametrize("sql", [None, {"erro": None}])
+def test_disco_so_o_c_inclusive_nos_bancos(sql):
+    cheio_fora_do_c = [{"drive": "C:", "used_pct": 40, "free_gb": 1000}, {"drive": "E:", "used_pct": 95, "free_gb": 50}]
+    p = scheduler.problems({"reachable": True, "disks": cheio_fora_do_c, "services": [], "sql": sql}, _th())
+    assert not any(k.startswith("DISK") for k in p)
+    c_cheio = [{"drive": "C:", "used_pct": 93, "free_gb": 10}, {"drive": "E:", "used_pct": 10, "free_gb": 900}]
+    p = scheduler.problems({"reachable": True, "disks": c_cheio, "services": [], "sql": sql}, _th())
+    assert p["DISK"] == "disco C: em 93%" and scheduler.notifica("DISK")
 
 
 def test_sql_avaliado_mesmo_sem_winrm():

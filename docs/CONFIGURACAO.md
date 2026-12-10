@@ -621,8 +621,8 @@ gravação por banco e deadlocks do intervalo, espaço dos volumes com arquivo d
 log de cada banco e o motivo de não esvaziar, memória. Backups e jobs do Agent, a cada 10 min.
 
 Limiares (em `defaults.alerts`): `sql_bloqueio_s` (60), `sql_log_pct` (90), `sql_backup_h`
-(30), `sql_longa_min` (15), `sql_lat_ms` (100), `sql_lat_coletas` (5). Em host com bloco
-`sql`, **todo** volume conta para `disk_pct`, não só o C:.
+(30), `sql_longa_min` (15), `sql_lat_ms` (100), `sql_lat_coletas` (5). O disco segue a
+regra de todos os servidores: só o C: alerta (`disk_pct`); os outros volumes aparecem na tela.
 
 ---
 

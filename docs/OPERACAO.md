@@ -271,7 +271,7 @@ Kibana antigo (10.10.10.9) e saem sozinhos segundos depois de subir.
 |---|---|---|
 | **Bloqueio no banco** (`SQLBLOQ`) | Telegram | A mensagem nomeia quem segura (sessão, usuário, máquina, programa). Sessão "ociosa" com transação aberta = tela/processo travado do lado da aplicação: veja em **Bancos** o último comando e fale com o usuário ou encerre a sessão dele no RM. O RMon não encerra nada no SQL. |
 | **SQL Server sem resposta** (`SQL`) | Telegram | O Windows responde mas o SQL não aceita o login do RMon. Veja o serviço no cartão; se estiver de pé, o erro diz o motivo (senha, modo de usuário único, conexões esgotadas). |
-| **Disco X:** (`DISK:<letra>`) | Telegram | Volume do banco em 90%: veja em **Bancos** qual log está cheio e por quê. |
+| **Disco** (`DISK`) | Telegram | C: em 90% (como nos outros servidores: só o C: alerta). Veja em **Bancos** qual log está cheio e por quê. |
 | **Backup do banco do RM** (`SQLBKPRM:`) | Telegram | Último backup completo/diferencial com mais de 30 h: confira o job de backup (Agent ou Veeam). |
 | Log do banco, backup de outro banco, consulta longa, disco lento, deadlock, job do Agent, SQL reiniciado | só tela e resumo das 8 h | Âmbar: olhar no dia; não exige ação imediata. |
 

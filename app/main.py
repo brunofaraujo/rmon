@@ -1004,9 +1004,9 @@ def _problema_label(chave: str) -> str:
             "rdp_tls": "TLS do RDP", "min_encryption": "criptografia do RDP"}.get(chave[7:], chave[7:])
     for prefixo, rotulo in (("SQLBKPRM:", "Backup do banco do RM "), ("SQLBKP:", "Backup do banco "),
                             ("SQLLOG:", "Log do banco "), ("SQLLAT:", "Disco lento para o banco "),
-                            ("SQLAGENT:", "Job do SQL Agent "), ("DISK:", "Disco ")):
+                            ("SQLAGENT:", "Job do SQL Agent ")):
         if chave.startswith(prefixo):
-            return rotulo + chave[len(prefixo):] + (":" if prefixo == "DISK:" else "")
+            return rotulo + chave[len(prefixo):]
     if chave.startswith("jobrunner-kill:"):
         return "Processo de job encerrado (PID " + chave[15:] + ")"
     if chave.startswith("jobrunner-crit:"):

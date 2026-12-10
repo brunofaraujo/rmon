@@ -186,7 +186,8 @@ Chamadas minhas (corrija na aprovação se discordar):
    bloqueio de minuto já é o usuário reclamando.
 3. Backup: **30 h** (cobre o full diário com folga: em 10/12 o .60 fez full às 23:05 e o .7 às
    00:01, com log em seguida); vermelho só para o banco do RM.
-4. Disco: no host `db` todos os volumes contam, mesmo `disk_pct` (90).
+4. ~~Disco: no host `db` todos os volumes contam~~ — **revisto pelo Bruno no mesmo dia**: só o
+   C: alerta, como em todos os servidores (os arquivos dos dois bancos estão no C:).
 5. Hosts `db` ficam fora do inventário de pacotes TOTVS (`poll_inventory` pula `role: db`; hoje
    não há opção por servidor). A padronização entre nós (`padrao_cluster`) já só compara nós do
    NLB; o aviso de Elastic Agent mudo continua valendo para os bancos.
