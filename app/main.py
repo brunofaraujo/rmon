@@ -1278,6 +1278,7 @@ async def admin_config(request: Request):
                              "jobrunner_kill_carga_mb": _int("jobrunner_kill_carga_mb", 150, 0, 524288),
                              "jobrunner_kill_carga_s": _int("jobrunner_kill_carga_s", 60, 0, 240),
                              "lembrete_h": _int("lembrete_h", 4, 0, 72),
+                             "confirma_min": _int("confirma_min", 5, 0, 120),
                              "resumo_hora": _int("resumo_hora", 8, -1, 23),
                              "boot_janela_min": _int("boot_janela_min", 30, 5, 240),
                              "boot_iniciar_min": _int("boot_iniciar_min", 10, 0, 240),

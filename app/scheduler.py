@@ -115,6 +115,9 @@ DEFAULT_ALERTS = {"disk_pct": 90, "mem_pct": 90, "app_ms": 3000, "jobs_failed": 
                   "jobrunner_kill_carga_mb": 150, "jobrunner_kill_carga_s": 60,
                   # critico ainda aberto e lembrado a cada tantas horas (0 desliga)
                   "lembrete_h": 4,
+                  # problema so vai ao Telegram depois de tantos minutos aberto; o
+                  # que some antes disso fica so no painel (0 = avisa na hora)
+                  "confirma_min": 5,
                   # hora do resumo diario dos alertas (-1 desliga)
                   "resumo_hora": 8,
                   # servico automatico parado cujo alerta abriu ate tantos min
@@ -153,6 +156,26 @@ AGENTE_CARENCIA_S = 10 * 60
 
 # Problemas que pintam o cartao de vermelho (mural e painel).
 CRITICOS = frozenset({"DOWN", "APP", "JOBQUEUE", "JOBFAIL", "JOBCARGA", "PORTALVELHO"})
+
+
+# Ja chegam confirmados por varias coletas seguidas (down_after,
+# jobs_stuck_checks, bloqueio em 2 coletas): nao esperam o confirma_min.
+CONFIRMADOS_NA_COLETA = frozenset({"DOWN", "JOBQUEUE", "SQL", "SQLBLOQ"})
+
+
+def a_avisar(atual: dict[str, str], desde: dict[str, float], avisado: dict[str, float],
+             agora: float, confirma_s: float) -> list[str]:
+    """Problemas abertos cuja mensagem de abertura e devida agora.
+
+    O problema aparece no painel na hora, mas so vira mensagem depois de
+    `confirma_s` aberto. O que abre e fecha em 1-2 min (memoria oscilando em
+    volta do limiar, aplicacao lenta num pico, servico que o guardiao sobe na
+    hora) era um par alerta/resolvido inutil no canal. `avisado` marca o que ja
+    foi mandado: so esses ganham "resolvido" e lembrete.
+    """
+    return [k for k in atual
+            if notifica(k) and k not in avisado
+            and (k in CONFIRMADOS_NA_COLETA or agora - desde.get(k, agora) >= confirma_s)]
 
 
 def notifica(chave: str) -> bool:
@@ -462,7 +485,9 @@ def problems(r: dict, th: dict, fail_streak: int | None = None,
     if r.get("app_ok") is False:
         p["APP"] = "a aplicação RM não respondeu ao teste HTTP"
     mem = r.get("mem_pct")
-    if mem is not None and mem >= th["mem_pct"]:
+    # Servidor de banco (bloco sql): o SQL Server ocupa a memoria de proposito,
+    # sempre acima de 90%. Memoria fisica ali nao diz nada; nao e problema.
+    if mem is not None and mem >= th["mem_pct"] and not r.get("sql"):
         p["MEM"] = f"memória em {mem}%"
     # So o disco principal (C:) alerta, em todos os servidores, bancos inclusive:
     # decisao do Bruno em 10/12/2026. Os arquivos dos bancos .60 e .7 estao no C:.
@@ -1685,6 +1710,7 @@ def poll_all(inv: Inventory, settings: Settings) -> None:
         intervalo = max(0.0, float(th.get("lembrete_h") or 0)) * 3600
     except (TypeError, ValueError):
         intervalo = 0.0
+    confirma = _minutos(th, "confirma_min") * 60
     for server, result in coletas:
         nome = server.name
         streak = 0 if result.get("reachable") else db.fail_streak(nome)
@@ -1697,7 +1723,8 @@ def poll_all(inv: Inventory, settings: Settings) -> None:
         avisado = _avisado.setdefault(nome, {})
         for k in new_keys:
             db.record_alert(nome, "raised", k, atual[k])
-            desde[k] = avisado[k] = agora
+            desde[k] = agora          # avisado so quando a mensagem sair (a_avisar)
+        ja_avisados = set(avisado)
         for k in gone_keys:
             db.record_alert(nome, "resolved", k,
                             prev[k] + (" (saiu do monitoramento)" if k in calados else ""))
@@ -1709,9 +1736,14 @@ def poll_all(inv: Inventory, settings: Settings) -> None:
         # Aviso (job com erro, SQL fora do ar) fica registrado e aparece na
         # tela, mas nao vira mensagem: alerta que nao exige acao imediata
         # so ensina o time a ignorar o canal.
-        msgs = ["\U0001F534 " + atual[k] for k in new_keys if notifica(k)]
+        msgs = []
+        for k in a_avisar(atual, desde, avisado, agora, confirma):
+            aberto = agora - desde.get(k, agora)
+            msgs.append("\U0001F534 " + atual[k] + (f" (há {_duracao(aberto)})" if aberto >= 60 else ""))
+            avisado[k] = agora
+        # "resolvido" so do que chegou a ser avisado: o resto nunca saiu do painel
         msgs += ["\U0001F7E2 resolvido: " + prev[k] for k in gone_keys
-                 if notifica(k) and k not in calados]
+                 if notifica(k) and k not in calados and k in ja_avisados]
         for k in lembretes_devidos(atual, avisado, agora, intervalo):
             aberto = _duracao(agora - desde.get(k, avisado[k]))
             db.record_alert(nome, "reminder", k, f"segue aberto há {aberto}: {atual[k]}")

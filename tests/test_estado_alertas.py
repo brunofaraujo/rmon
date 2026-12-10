@@ -106,6 +106,9 @@ def ambiente(monkeypatch):
     monkeypatch.setattr(notify, "enabled", lambda: True)
     monkeypatch.setattr(notify, "send", lambda texto: enviadas.append(texto) or True)
     monkeypatch.setattr(scheduler, "_agora", lambda: relogio[0])
+    # Os testes deste arquivo olham a transicao na coleta em que ela acontece;
+    # a espera antes de avisar (confirma_min) tem os testes proprios no fim.
+    monkeypatch.setitem(scheduler.DEFAULT_ALERTS, "confirma_min", 0)
     monkeypatch.setattr(scheduler, "collect_server",
                         lambda s, winrm, defaults: dict(coletas[s.name]))
     servidor = SimpleNamespace(name="app-34", host="10.0.0.34", jobs=None)
@@ -690,3 +693,65 @@ def test_instalacao_a_mao_com_as_duas_paradas_nao_e_tocada(ambiente, partidas):
     msgs = ambiente.ciclo(**manual34(status0="Stopped"))
     assert msgs == []
     assert partidas.chamadas == []
+
+
+# ------------------------------------------------------------ confirmacao antes de avisar
+
+MINUTO = 1 / 60
+
+
+@pytest.fixture
+def confirma5(monkeypatch):
+    monkeypatch.setitem(scheduler.DEFAULT_ALERTS, "confirma_min", 5)
+
+
+def test_problema_que_pisca_nao_vai_ao_telegram_nem_ao_abrir_nem_ao_fechar(ambiente, confirma5):
+    """O caso do print do Bruno (10/12): alerta abrindo e fechando em 1-2 min."""
+    assert ambiente.ciclo(**ok(app_ms=9000)) == []
+    ambiente.passar(2 * MINUTO)
+    assert ambiente.ciclo(**ok(app_ms=9000)) == []
+    ambiente.passar(MINUTO)
+    assert ambiente.ciclo(**ok()) == []
+    # o painel e as ocorrencias continuam com o registro
+    assert kinds(ambiente.banco) == [("raised", "APPSLOW"), ("resolved", "APPSLOW")]
+
+
+def test_problema_que_dura_avisa_uma_vez_com_o_tempo_e_depois_resolve(ambiente, confirma5):
+    assert ambiente.ciclo(**parado()) == []
+    ambiente.passar(4 * MINUTO)
+    assert ambiente.ciclo(**parado()) == []
+    ambiente.passar(MINUTO)
+    msgs = ambiente.ciclo(**parado())
+    assert len(msgs) == 1 and "RM.Host.Service1" in msgs[0] and "(há 5min)" in msgs[0]
+    ambiente.passar(MINUTO)
+    assert ambiente.ciclo(**parado()) == []                  # nao repete
+    ambiente.passar(MINUTO)
+    msgs = ambiente.ciclo(**ok())
+    assert len(msgs) == 1 and "resolvido" in msgs[0]
+
+
+def test_sem_contato_ja_confirmado_pelas_coletas_avisa_na_hora(ambiente, confirma5):
+    ambiente.ciclo(**ok())
+    ambiente.ciclo(**sem_contato())
+    ambiente.ciclo(**sem_contato())
+    msgs = ambiente.ciclo(**sem_contato())
+    assert len(msgs) == 1 and "sem contato" in msgs[0]
+
+
+def test_lembrete_so_do_que_foi_avisado(ambiente, confirma5):
+    ambiente.ciclo(**parado())
+    ambiente.passar(5 * MINUTO)
+    assert len(ambiente.ciclo(**parado())) == 1
+    ambiente.passar(4)
+    msgs = ambiente.ciclo(**parado())
+    assert len(msgs) == 1 and "segue aberto" in msgs[0]
+
+
+def test_restart_no_meio_da_espera_avisa_uma_vez_so(ambiente, confirma5):
+    ambiente.ciclo(**parado())
+    ambiente.reiniciar()                 # deploy com o problema aberto ha menos de 5 min
+    enviadas = []
+    for _ in range(8):
+        ambiente.passar(MINUTO)
+        enviadas += ambiente.ciclo(**parado())
+    assert len([m for m in enviadas if "RM.Host.Service1" in m]) <= 1
