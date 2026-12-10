@@ -48,6 +48,7 @@ defaults:                          # aplicados a todos os servidores (sobrescrev
     jobrunner_kill_carga_mb: 150   # ... e em carga (acima de 150 MB)
     jobrunner_kill_carga_s: 60     # ... há 60+ s (0 em qualquer um desliga a condição)
     lembrete_h: 4                  # crítico (vermelho) ainda aberto é notificado de novo a cada 4h (0 desliga)
+    confirma_min: 5                # só manda ao Telegram o que segue aberto há 5 min; o que pisca fica só no painel (0 = na hora)
     resumo_hora: 8                 # hora do resumo diário no Telegram (-1 desliga)
     boot_janela_min: 30            # serviço automático parado cujo alerta abriu até 30 min após o boot = "não subiu após o reboot"
     boot_iniciar_min: 10           # guardião: serviço monitorado parado volta sozinho a qualquer hora, a partir de 10 min de uptime (0 desliga: só avisa)
@@ -655,7 +656,16 @@ time a ignorar o canal.
 | demais (`DISK`, `COMMIT`, `broker:*`, `APPSLOW`) | capacidade e integridade | sim | âmbar |
 
 Os avisos continuam **registrados** no `alerts_log` e visíveis em `/ocorrencias` — o que
-muda é só o empurrão no celular. A lista está em `scheduler.AVISOS`/`scheduler.CRITICOS`.
+muda é só o empurrão no celular.
+
+**Confirmação antes de avisar (`confirma_min`, padrão 5).** Todo problema aparece no painel
+na coleta em que surge, mas só vira mensagem se continuar aberto por `confirma_min` minutos;
+a mensagem sai com o tempo ("(há 5min)"). O que fecha antes disso não manda nada — nem o
+alerta nem o "resolvido" — e só o que foi avisado ganha "resolvido" e lembrete. `DOWN`,
+`JOBQUEUE`, `SQL` e `SQLBLOQ` já chegam confirmados por várias coletas e avisam na hora.
+Medido em 30 dias antes da mudança: 9 de cada 10 alertas abriam e fechavam em menos de 15 min
+(mediana de 2 a 3 min). Servidor de banco (bloco `sql`) não avalia `MEM`: o SQL Server
+ocupa a memória de propósito. A lista está em `scheduler.AVISOS`/`scheduler.CRITICOS`.
 
 ### Job que não carrega (`JOBCARGA`) e DLL bloqueada (`DLLBLOQ`)
 

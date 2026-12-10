@@ -531,3 +531,11 @@ def test_sem_servicos_nao_quebra():
     r = {"reachable": False}
     scheduler.marcar_instancia_manual(r)
     assert "services" not in r
+
+
+def test_memoria_fisica_nao_conta_no_servidor_de_banco():
+    th = dict(scheduler.DEFAULT_ALERTS)
+    banco = {"reachable": True, "mem_pct": 97, "disks": [], "services": [], "sql": {"erro": None}}
+    assert "MEM" not in scheduler.problems(banco, th)
+    app = {"reachable": True, "mem_pct": 97, "disks": [], "services": []}
+    assert "MEM" in scheduler.problems(app, th)

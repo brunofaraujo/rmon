@@ -26,9 +26,10 @@
       <h2 style="margin-top:.4rem">Servidor</h2>
       <div class="metrics-2" style="margin:.6rem 0 1rem">
         {{ campo('disk_pct', 'Disco cheio a partir de (%)', 'Alerta quando o disco C: passa deste percentual de ocupação', 1, 100) }}
-        {{ campo('mem_pct', 'Memória alta a partir de (%)', 'Alerta quando a memória em uso passa deste percentual', 1, 100) }}
+        {{ campo('mem_pct', 'Memória alta a partir de (%)', 'Aviso âmbar no painel e no resumo diário (não vai ao Telegram) quando a memória em uso passa deste percentual. Não vale para os servidores de banco: o SQL Server ocupa a memória de propósito.', 1, 100) }}
         {{ campo('app_ms', 'Aplicação RM lenta a partir de (ms)', 'Tempo de resposta do teste HTTP da aplicação RM acima do qual ela é considerada lenta', 100, 60000) }}
         {{ campo('down_after', 'Coletas sem resposta até o alerta', 'Quantas coletas seguidas sem resposta do WinRM antes de dizer que o servidor está sem contato. Evita alarme por um engasgo isolado.', 1, 10) }}
+        {{ campo('confirma_min', 'Avisar no Telegram só depois de (minutos)', 'O problema aparece no painel na hora, mas só vira mensagem se continuar aberto por tantos minutos. O que some antes disso não manda nem o alerta nem o resolvido. Sem contato já é confirmado pelas coletas e avisa na hora. 0 avisa sempre na hora.', 0, 120) }}
         {{ campo('lembrete_h', 'Repetir alerta crítico a cada (horas)', 'Problema crítico (vermelho) ainda aberto volta a ser enviado a cada tantas horas. 0 desliga.', 0, 72) }}
         {{ campo('resumo_hora', 'Resumo diário às (hora)', 'Hora do resumo diário: críticos e avisos abertos, quem está em manutenção e o movimento de 24 horas. -1 desliga.', -1, 23) }}
       </div>
