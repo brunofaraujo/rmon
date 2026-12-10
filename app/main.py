@@ -293,7 +293,9 @@ def _ip(request: Request) -> str | None:
 
 @app.get("/healthz")
 def healthz():
-    return {"status": "ok", "version": __version__}
+    # coleta_s: segundos desde o ultimo ciclo de coleta gravado. O vigia externo
+    # (deploy/vigia) avisa quando o painel responde mas a coleta parou.
+    return {"status": "ok", "version": __version__, "coleta_s": scheduler.idade_coleta()}
 
 
 @app.get("/login", response_class=HTMLResponse)

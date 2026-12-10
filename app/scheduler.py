@@ -31,6 +31,18 @@ _restaurado = False
 # vez (o 'raised' ou o lembrete). Restaurados junto com _last.
 _desde: dict[str, dict[str, float]] = {}
 _avisado: dict[str, dict[str, float]] = {}
+# Quando o ultimo ciclo de coleta terminou de gravar. Nasce com o processo: logo
+# depois do start a coleta conta como recente, e so envelhece se nenhum ciclo
+# chegar ao fim. O /healthz publica a idade para o vigia externo
+# (deploy/vigia), que avisa quando o painel responde mas a coleta parou.
+ultimo_ciclo: float = time.time()
+
+
+def idade_coleta(agora: float | None = None) -> int:
+    """Segundos desde o fim do ultimo ciclo de coleta (ou desde o start)."""
+    return max(0, int((time.time() if agora is None else agora) - ultimo_ciclo))
+
+
 # Partidas automaticas pos-boot de cada (servidor, problema), epoch de cada uma
 _tentado: dict[tuple[str, str], list[float]] = {}
 # Boot de cada servidor visto no ciclo anterior (epoch), para a hora nao oscilar
@@ -1584,6 +1596,10 @@ def poll_all(inv: Inventory, settings: Settings) -> None:
             log.debug("coleta %s -> OK", server.name)
         else:
             log.warning("coleta %s -> FALHA (%s)", server.name, result.get("error"))
+    # Gravou: o ciclo chegou ao banco. Servidor inalcancavel tambem conta - a
+    # coleta rodou; quem para e o RMon, nao o alvo.
+    global ultimo_ciclo
+    ultimo_ciclo = time.time()
 
     # Veredito do broker depois de gravar: a referencia e o historico de cada
     # host e a estabilidade compara esta coleta com a anterior - as duas
