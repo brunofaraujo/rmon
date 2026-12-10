@@ -18,6 +18,8 @@
 #   VIGIA_HOST           host para o ping (padrao: o da URL)
 #   VIGIA_DICA_SEM_PING  o que olhar quando nem o ping responde
 #   VIGIA_FALHAS (2), VIGIA_COLETA_MAX_S (600), VIGIA_LEMBRETE_H (4)
+#   VIGIA_TZ             fuso das horas na mensagem (padrao America/Recife; a
+#                        maquina que vigia pode estar em UTC, como o .161)
 #
 # Uso: rmon-vigia.sh          verificacao normal (o cron)
 #      rmon-vigia.sh --teste  manda uma mensagem de teste e sai
@@ -34,7 +36,7 @@ if [ -r "$ENV_FILE" ]; then
     chave="${linha%%=*}"; valor="${linha#*=}"
     case "$chave" in
       RMON_TELEGRAM_TOKEN|RMON_TELEGRAM_CHAT_ID|VIGIA_URL|VIGIA_HOST|VIGIA_DICA_SEM_PING|\
-      VIGIA_FALHAS|VIGIA_COLETA_MAX_S|VIGIA_LEMBRETE_H)
+      VIGIA_FALHAS|VIGIA_COLETA_MAX_S|VIGIA_LEMBRETE_H|VIGIA_TZ)
         valor="${valor#\"}"; valor="${valor%\"}"; valor="${valor#\'}"; valor="${valor%\'}"
         # variavel ja exportada (teste) vence o arquivo
         [ -z "${!chave:-}" ] && printf -v "$chave" '%s' "$valor" ;;
@@ -49,6 +51,8 @@ COLETA_MAX="${VIGIA_COLETA_MAX_S:-600}"
 LEMBRETE_S=$(( ${VIGIA_LEMBRETE_H:-4} * 3600 ))
 DICA_SEM_PING="${VIGIA_DICA_SEM_PING:-Ver no hipervisor se a VM está ligada, pausada ou travada.}"
 AGORA="${VIGIA_AGORA:-$(date +%s)}"
+# Horas na mensagem sempre no fuso do RMon, nao no da maquina que vigia.
+export TZ="${VIGIA_TZ:-America/Recife}"
 QUEM="$(hostname -s 2>/dev/null || hostname)"
 
 hora() { date -d "@$1" '+%H:%M de %d/%m' 2>/dev/null || date -r "$1" '+%H:%M de %d/%m'; }
