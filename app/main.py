@@ -1523,7 +1523,8 @@ def _ambiente_escolhido(request: Request) -> tuple[str, list]:
     validos = {e for e, _ in ambientes}
     pedido = request.query_params.get("ambiente") or ""
     escolhido = pedido if pedido in validos else (ambientes[0][0] if ambientes else "")
-    return escolhido, inv.servers_of(escolhido)
+    # servidor de banco nao tem RM instalado: fica fora do inventario (poll_inventory)
+    return escolhido, [s for s in inv.servers_of(escolhido) if s.role != "db"]
 
 
 def _catalogo_do_ambiente(catalogo: list[dict], ambiente: str, validos: set[str]) -> list[dict]:
