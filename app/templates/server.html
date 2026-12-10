@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_jobs_presos.html" import painel as painel_presos %}
+{% from "_sql_bloco.html" import painel_sql %}
 {% block title %}{{ name | nome }} - RMonitor{% endblock %}
 {% block head %}<meta http-equiv="refresh" content="{{ ui_refresh }}">{% endblock %}
 {% block content %}
@@ -163,6 +164,8 @@
   </div>
 
   {% if presos %}{{ painel_presos(presos, d.jobs.queue, is_admin, 'Jobs presos neste servidor', servidor=name) }}{% endif %}
+
+  {% if d.sql %}{{ painel_sql(d.sql, th, name) }}{% endif %}
 
   <div class="panel">
     <h2>Serviços monitorados</h2>

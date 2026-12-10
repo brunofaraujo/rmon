@@ -21,7 +21,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import (__version__, customizacao, db, diagnostico, elastic, encerrados, execution, fontes, incus, inventory,
-               jobstats, limite_jr, manutencao, nlb, nomes, notify, packages, portal, scheduler)
+               jobstats, limite_jr, manutencao, nlb, nomes, notify, packages, portal, scheduler, sqlmon)
 from .collector import (jobrunner_alvo, jobrunner_settings, kill_jobrunner, list_sessions,
                         logoff_session, service_action)
 from .config import PAPEIS, load_inventory, load_settings
@@ -548,7 +548,7 @@ def dashboard(request: Request):
                                                 estado.get(nome))
     return templates.TemplateResponse(
         "dashboard.html",
-        {"request": request, "rows": rows, "summary": summary, "broker_ref": ref,
+        {"request": request, "rows": rows, "summary": summary, "broker_ref": ref, "th": th,
          "manut": manutencao.ativas(),
          "interval": inv.poll_interval_seconds, "version": __version__},
     )
@@ -586,6 +586,7 @@ def server_detail(request: Request, name: str):
                      "min_mb": th.get("jobrunner_kill_min_mb"),
                      "carga_mb": th.get("jobrunner_kill_carga_mb"), "carga_s": th.get("jobrunner_kill_carga_s")},
          "portal_reciclar": th.get("portal_reciclar"),
+         "th": th,
          "jr_sonda": _sonda_do_servidor(name),
          "limite_jr": limite_jr.resumo(hist[0].get("limite_jr")),
          "es": _elastic_do_servidor(name, hist[0], th, horas if horas in (24, 168, 720) else 24),
@@ -924,6 +925,9 @@ PROBLEMA_LABEL = {
     "JOBQUEUE": "Fila de jobs parada", "JOBFAIL": "Jobs falhando em bloco",
     "JOBCARGA": "Jobs que não carregam", "DLLBLOQ": "DLL bloqueada pelo Windows",
     "PORTALVELHO": "Portal com processo antigo",
+    "SQL": "SQL Server sem resposta", "SQLBLOQ": "Bloqueio no banco",
+    "SQLLONGA": "Consulta longa no banco", "SQLREINICIO": "SQL Server reiniciou",
+    "SQLDEAD": "Deadlock no banco",
     # decisoes do NLB (alerts_log.kind = "nlb")
     "drain": "Saiu do balanceamento", "rejoin": "Voltou ao balanceamento",
     "drain_unreachable": "Sem contato: saiu do balanceamento",
@@ -949,6 +953,7 @@ templates.env.globals["kind_label"] = KIND_LABEL
 templates.env.globals["acao_nlb"] = nlb.ACAO_LABEL
 templates.env.globals["cz"] = customizacao
 templates.env.globals["portal"] = portal
+templates.env.globals["sqlmon"] = sqlmon
 
 # Acao gravada no audit_log -> texto da tela de auditoria (a chave segue no title)
 AUDIT_LABEL = {
@@ -997,6 +1002,11 @@ def _problema_label(chave: str) -> str:
             "security_layer": "segurança do RDP", "nla": "NLA do RDP",
             "1149": "registro de login do RDP", "elastic": "agente do Elastic",
             "rdp_tls": "TLS do RDP", "min_encryption": "criptografia do RDP"}.get(chave[7:], chave[7:])
+    for prefixo, rotulo in (("SQLBKPRM:", "Backup do banco do RM "), ("SQLBKP:", "Backup do banco "),
+                            ("SQLLOG:", "Log do banco "), ("SQLLAT:", "Disco lento para o banco "),
+                            ("SQLAGENT:", "Job do SQL Agent "), ("DISK:", "Disco ")):
+        if chave.startswith(prefixo):
+            return rotulo + chave[len(prefixo):] + (":" if prefixo == "DISK:" else "")
     if chave.startswith("jobrunner-kill:"):
         return "Processo de job encerrado (PID " + chave[15:] + ")"
     if chave.startswith("jobrunner-crit:"):
@@ -1097,6 +1107,29 @@ def fontes_page(request: Request):
          "divergencias": divergencias, "nos_nlb": nos_nlb,
          "es_ativo": elastic.ativo(cfg), "es_url": cfg.get("url"), "es_erro": elastic.erro_atual(),
          "es_ok_ts": elastic.saude().get("ok_ts"), "es_cfg": cfg, "version": __version__})
+
+
+@app.get("/bancos", response_class=HTMLResponse)
+def bancos_page(request: Request):
+    """SQL Server de cada banco do RM (app/sqlmon.py): bloqueios, consultas
+    longas, esperas, disco, log, backups e jobs do Agent da ultima coleta."""
+    if not _is_authed(request):
+        return RedirectResponse("/login", status_code=302)
+    if _role(request) != "admin":
+        return HTMLResponse("Acesso restrito a administradores.", status_code=403)
+    inv = STATE["inv"]
+    latest = {r["server"]: r for r in db.latest_per_server()}
+    bancos = []
+    for srv in inv.servers:
+        if not srv.sql:
+            continue
+        d = latest.get(srv.name) or {}
+        bancos.append({"nome": srv.name, "titulo": nomes.titulo(srv.name),
+                       "ambiente": inv.environments.get(srv.env, srv.env) or "banco",
+                       "sql": d.get("sql"), "alcancavel": bool(d.get("reachable")) or not d,
+                       "erro_winrm": d.get("error")})
+    return templates.TemplateResponse(
+        "bancos.html", {"request": request, "bancos": bancos, "th": _thresholds(), "version": __version__})
 
 
 @app.get("/nlb", response_class=HTMLResponse)
@@ -1491,7 +1524,8 @@ def _ambiente_escolhido(request: Request) -> tuple[str, list]:
     validos = {e for e, _ in ambientes}
     pedido = request.query_params.get("ambiente") or ""
     escolhido = pedido if pedido in validos else (ambientes[0][0] if ambientes else "")
-    return escolhido, inv.servers_of(escolhido)
+    # servidor de banco nao tem RM instalado: fica fora do inventario (poll_inventory)
+    return escolhido, [s for s in inv.servers_of(escolhido) if s.role != "db"]
 
 
 def _catalogo_do_ambiente(catalogo: list[dict], ambiente: str, validos: set[str]) -> list[dict]:

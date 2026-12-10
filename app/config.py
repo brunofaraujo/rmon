@@ -96,6 +96,13 @@ class ServerConfig:
     # Pools do IIS que falam com o RM.Host deste servidor: reciclados sozinhos
     # quando ficam mais antigos que ele (app/portal.py). Vazio = nada.
     portal_pools: list[str] = field(default_factory=list)
+    # Servidor de banco: bloco `sql` liga a coleta direta no SQL Server
+    # (app/sqlmon.py) - porta, cred, bancos_rm, ignorar_backup. None = sem SQL.
+    sql: dict[str, Any] | None = None
+    # Guardiao (scheduler.iniciar_automatico) neste host. Nos bancos fica
+    # desligado: SQL parado quase sempre e manutencao, e subir no meio dela
+    # (modo de usuario unico, copia de arquivo) faz estrago.
+    autocorrecao: bool = True
 
 
 def credential_for(profile: str) -> tuple[str, str]:
@@ -230,6 +237,8 @@ def load_inventory(path: str) -> Inventory:
                 elastic_host=str(raw.get("elastic_host") or "").strip(),
                 incus_vm=str(raw.get("incus_vm") or "").strip(),
                 portal_pools=[str(p).strip() for p in raw.get("portal_pools") or [] if str(p).strip()],
+                sql=dict(raw["sql"]) if isinstance(raw.get("sql"), dict) else None,
+                autocorrecao=bool(raw.get("autocorrecao", True)),
             )
         )
     ambientes = {str(k): str(v) for k, v in (data.get("environments") or {}).items()}

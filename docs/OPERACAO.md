@@ -51,6 +51,7 @@ A lista de silenciados vive em [`app/logconf.py`](../app/logconf.py).
 | `/pacotes/catalogo` | Versões disponíveis: repositório de pacotes baixados do TDN, vínculos e registro manual | admin |
 | `/pacotes/tarefas` | Instalações: pré-voo (somente leitura) e, se armada, execução de pacotes nos hosts | admin |
 | `/sessions` | Sessões RDP ao vivo (ocioso e logon em colunas separadas); encerrar sessões selecionadas, com barra de progresso host a host. Aceita `?server=` e `?user=` para abrir já filtrada | admin p/ logoff |
+| `/bancos` | SQL Server de cada banco: quem bloqueia quem, consultas longas, esperas e latência do último minuto, disco, log, backups e jobs do Agent | admin |
 | `/nlb` | NLB dos terminal servers: estado de cada nó, sinais de saúde, o que a automação faria/fez; drenar, reingressar, manutenção ([NLB.md](NLB.md)) | admin |
 | `/logs` | Auditoria de ações | admin |
 | `/admin` | Limiares de alerta, tema/refresh da UI e resumo de usuários | admin |
@@ -263,6 +264,20 @@ jeito; se travar no stop, o RMon mata o processo dele (nunca um `svchost` compar
 
 O `winlogbeat` e o `metricbeat` 8.13.4 que sobraram no .4 e no .248 não entram: apontam para o
 Kibana antigo (10.10.10.9) e saem sozinhos segundos depois de subir.
+
+### Bancos de dados: o que cada alerta pede
+
+| Alerta | Canal | O que fazer |
+|---|---|---|
+| **Bloqueio no banco** (`SQLBLOQ`) | Telegram | A mensagem nomeia quem segura (sessão, usuário, máquina, programa). Sessão "ociosa" com transação aberta = tela/processo travado do lado da aplicação: veja em **Bancos** o último comando e fale com o usuário ou encerre a sessão dele no RM. O RMon não encerra nada no SQL. |
+| **SQL Server sem resposta** (`SQL`) | Telegram | O Windows responde mas o SQL não aceita o login do RMon. Veja o serviço no cartão; se estiver de pé, o erro diz o motivo (senha, modo de usuário único, conexões esgotadas). |
+| **Disco X:** (`DISK:<letra>`) | Telegram | Volume do banco em 90%: veja em **Bancos** qual log está cheio e por quê. |
+| **Backup do banco do RM** (`SQLBKPRM:`) | Telegram | Último backup completo/diferencial com mais de 30 h: confira o job de backup (Agent ou Veeam). |
+| Log do banco, backup de outro banco, consulta longa, disco lento, deadlock, job do Agent, SQL reiniciado | só tela e resumo das 8 h | Âmbar: olhar no dia; não exige ação imediata. |
+
+O guardião **não** sobe o SQL Server nem o Agent dos bancos (`autocorrecao: false`): o
+alerta do serviço parado vai ao Telegram, e quem decide subir é a pessoa (pode ser
+manutenção). Abra janela de manutenção antes de mexer no banco.
 
 ### Lembrete de crítico aberto
 

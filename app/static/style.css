@@ -631,3 +631,18 @@ details.ajuda p { margin: 0 0 .45rem; } details.ajuda p:last-child { margin-bott
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .preso-linha b { color: var(--red); }
 .pills .preso-linha { flex-basis: 100%; margin-top: -.25rem; }
+
+/* ---- SQL Server dos bancos (_sql_bloco.html) ---- */
+.src-tag.sql { color: #e9b3ff; background: rgba(192,110,254,.14); border-color: rgba(192,110,254,.5); }
+html[data-theme="light"] .src-tag.sql { color: #7a2aa8; }
+.sqlp h2 a.linkish { color: inherit; text-decoration: none; }
+.sqlp h2 a.linkish:hover { text-decoration: underline; }
+.sqlh { font-size: .86rem; font-weight: 700; color: var(--muted); margin: 1.1rem 0 .5rem; }
+.sqlt td.cmd { white-space: normal; font-family: ui-monospace, Consolas, monospace; font-size: .76rem;
+  max-width: 560px; word-break: break-word; color: var(--muted); }
+.sqlt tr.row-red td { background: rgba(248,113,113,.09); }
+.sqlt tr.row-amber td { background: rgba(251,191,36,.07); }
+.sql-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1.4rem; }
+.sql-lista { margin: 0; padding-left: 1.1rem; line-height: 1.75; font-size: .87rem; }
+.sqlp details summary { cursor: pointer; color: var(--muted); margin: .4rem 0; }
+.pill.small { font-size: .66rem; padding: .08rem .45rem; }

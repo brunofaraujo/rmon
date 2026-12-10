@@ -587,6 +587,43 @@ falha por job server e por solicitante, além das falhas recentes.
   resíduo é classificado como `orphans` e fica fora de qualquer alerta — continua visível
   na tela **Jobs**, que é onde ele interessa.
 
+## Bancos de dados (SQL Server dos ambientes)
+
+O servidor de banco entra no inventário como qualquer outro (o WinRM vigia o SQL Server e o
+Agent, os discos, a memória e o log de eventos) e ganha o bloco `sql`, que liga a leitura
+direta do SQL Server (`app/sqlmon.py`, página **Bancos**):
+
+```yaml
+  - name: fin-sge-db-60
+    host: 10.10.10.60
+    env: fin
+    role: db                 # fora do inventario TOTVS
+    cred: fin                # perfil WinRM
+    autocorrecao: false      # o guardiao NAO sobe o SQL sozinho: SQL parado e manutencao
+    services: [MSSQLSERVER, SQLSERVERAGENT]
+    sql:
+      bancos_rm: [CorporeRM_SGE]          # backup atrasado destes vai ao Telegram
+      ignorar_backup: [CorporeRM_1120]    # copia antiga, fora da cobranca
+      # porta: 1433
+      # cred: rh             # RMON_SQL_RH_USER/_PASSWORD; sem isso, RMON_SQL_USER/_PASSWORD
+```
+
+**Permissões** (uma vez por servidor, no SSMS como sysadmin):
+[`deploy/sql/permissoes-monitoramento.sql`](../deploy/sql/permissoes-monitoramento.sql).
+Dá ao login somente-leitura `VIEW SERVER STATE` e `SELECT` no histórico de backup e de jobs
+do `msdb`; nenhum acesso a dado de negócio. Nos dois bancos de produção o login é o mesmo
+`rm_readonly` do `RMON_SQL_*` (mesma senha); trocar a senha = `ALTER LOGIN` nos dois e
+`sudo bash /opt/rmon/deploy/definir-sql.sh` na VM, em sequência.
+
+O que é lido a cada coleta (uma conexão, ~1 s; prazo de 8 s para entrar e 15 s por consulta):
+cadeias de bloqueio, consultas em curso há mais de 1 min, esperas, latência de leitura e
+gravação por banco e deadlocks do intervalo, espaço dos volumes com arquivo de banco, uso do
+log de cada banco e o motivo de não esvaziar, memória. Backups e jobs do Agent, a cada 10 min.
+
+Limiares (em `defaults.alerts`): `sql_bloqueio_s` (60), `sql_log_pct` (90), `sql_backup_h`
+(30), `sql_longa_min` (15), `sql_lat_ms` (100), `sql_lat_coletas` (5). Em host com bloco
+`sql`, **todo** volume conta para `disk_pct`, não só o C:.
+
 ---
 
 ## Alertas

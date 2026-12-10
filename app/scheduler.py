@@ -12,7 +12,7 @@ from typing import Iterable
 from apscheduler.schedulers.background import BackgroundScheduler
 
 from . import customizacao, db, elastic, execution, fontes, inventory, jobstats, manutencao, nlb, notify, packages, portal
-from . import reinicio
+from . import reinicio, sqlmon
 from . import nomes as exibicao
 from .collector import SEM_RESPOSTA, collect_server, kill_jobrunner, reciclar_pools, sonda_jobrunners, subir_servicos
 from .collector import jobrunner_settings as collector_jobrunner_settings
@@ -127,7 +127,14 @@ DEFAULT_ALERTS = {"disk_pct": 90, "mem_pct": 90, "app_ms": 3000, "jobs_failed": 
                   "boot_iniciar_min": 10, "autocorrecao_teto_min": 30,
                   # pool do IIS mais antigo que o RM.Host e reciclado sozinho
                   # (reciclar_portal); 0 = so avisa
-                  "portal_reciclar": 1}
+                  "portal_reciclar": 1,
+                  # SQL Server dos bancos (app/sqlmon.py): bloqueio que segura
+                  # sessoes ha tantos s (2 coletas seguidas), log quase cheio sem
+                  # poder esvaziar, backup completo mais velho que tantas h,
+                  # consulta em curso ha tantos min, leitura media lenta (ms) por
+                  # tantas coletas seguidas
+                  "sql_bloqueio_s": 60, "sql_log_pct": 90, "sql_backup_h": 30,
+                  "sql_longa_min": 15, "sql_lat_ms": 100, "sql_lat_coletas": 5}
 
 # Problemas que existem para serem VISTOS no painel, nao empurrados no celular.
 # Job que termina com erro e validacao/regra de negocio da aplicacao (dado
@@ -146,12 +153,13 @@ CRITICOS = frozenset({"DOWN", "APP", "JOBQUEUE", "JOBFAIL", "JOBCARGA", "PORTALV
 
 def notifica(chave: str) -> bool:
     """Este problema vai para o Telegram?"""
-    return chave not in AVISOS
+    return chave not in AVISOS and not sqlmon.aviso(chave)
 
 
 def critico(chave: str) -> bool:
     """Este problema e vermelho (vs. ambar/aviso)?"""
-    return chave.startswith(("svc:", "jobrunner-crit:")) or chave in CRITICOS
+    return (chave.startswith(("svc:", "jobrunner-crit:", "DISK:")) or chave in CRITICOS
+            or sqlmon.critico(chave))
 
 
 def broker_reference(dias: int | None = None) -> dict[str, dict[str, int]]:
@@ -424,6 +432,8 @@ def problems(r: dict, th: dict, fail_streak: int | None = None,
     coletas seguidas antes de virar alerta.
     """
     p: dict[str, str] = {}
+    # O SQL chega por conexao propria (app/sqlmon.py): vale com ou sem WinRM.
+    p.update(sqlmon.problemas(r.get("sql"), th))
     if not r.get("reachable"):
         need = max(1, int(th.get("down_after", 3) or 1))
         streak = need if fail_streak is None else fail_streak
@@ -451,9 +461,19 @@ def problems(r: dict, th: dict, fail_streak: int | None = None,
     if mem is not None and mem >= th["mem_pct"]:
         p["MEM"] = f"memória em {mem}%"
     disks = r.get("disks") or []
-    main = next((d for d in disks if str(d.get("drive", "")).upper().startswith("C")), disks[0] if disks else None)
-    if main and (main.get("used_pct") or 0) >= th["disk_pct"]:
-        p["DISK"] = f"disco {main.get('drive')} em {main.get('used_pct')}%"
+    if r.get("sql"):
+        # Servidor de banco: o arquivo de dados ou de log pode estar em qualquer
+        # volume, e o que enche e justamente o que nao e o C:.
+        for d in disks:
+            if (d.get("used_pct") or 0) >= th["disk_pct"]:
+                letra = str(d.get("drive") or "?").rstrip(":")
+                p[f"DISK:{letra}"] = (f"disco {d.get('drive')} em {d.get('used_pct')}% "
+                                      f"({d.get('free_gb')} GB livres)")
+    else:
+        main = next((d for d in disks if str(d.get("drive", "")).upper().startswith("C")),
+                    disks[0] if disks else None)
+        if main and (main.get("used_pct") or 0) >= th["disk_pct"]:
+            p["DISK"] = f"disco {main.get('drive')} em {main.get('used_pct')}%"
     if r.get("app_ok") is True and r.get("app_ms") is not None and r["app_ms"] > th["app_ms"]:
         p["APPSLOW"] = f"aplicação RM lenta: respondeu em {r['app_ms']} ms"
     commit = r.get("commit_pct")
@@ -536,6 +556,8 @@ def iniciar_automatico(server, inv: Inventory, r: dict, apos_s: float, agora: fl
     """
     if apos_s <= 0 or not r.get("reachable") or float(r.get("uptime_sec") or 0) < apos_s:
         return []
+    if not getattr(server, "autocorrecao", True):
+        return []           # servidor so avisa (bancos: SQL parado e manutencao)
     desde = desde or {}
     atual = atual or {}
     servicos = [s for s in r.get("services") or [] if s.get("name")]
@@ -1192,7 +1214,12 @@ def _sondar(server, inv: Inventory, th: dict, cfg: dict) -> None:
 
 def _coletar(server, inv: Inventory, th: dict, manut: set[str]) -> dict:
     """Coleta um servidor e, na mesma hora, encerra o JobRunner que estourou."""
+    # Banco: o SQL e lido por conexao propria, antes e independente do WinRM
+    # (rapido: ~1 s; com prazo proprio de 8 s de login e 15 s por consulta).
+    sql = sqlmon.coletar(server, th) if getattr(server, "sql", None) else None
     r = collect_server(server, inv.winrm, inv.defaults)
+    if sql is not None:
+        r["sql"] = sql
     if server.name in manut:
         return r
     try:
@@ -1840,11 +1867,13 @@ def poll_inventory(inv: Inventory, settings: Settings) -> None:
     hotfixes custa segundos por host e o resultado muda em dias, nao em minutos.
     """
     cfg = inventory.settings_for(inv.defaults)
-    if not cfg.get("enabled", True) or not inv.servers:
+    # Servidor de banco nao tem RM instalado: o inventario TOTVS dele so geraria ruido
+    servidores = [s for s in inv.servers if s.role != "db"]
+    if not cfg.get("enabled", True) or not servidores:
         return
-    with ThreadPoolExecutor(max_workers=min(4, len(inv.servers))) as pool:
+    with ThreadPoolExecutor(max_workers=min(4, len(servidores))) as pool:
         futures = {pool.submit(collect_inventory, s, inv.winrm, inv.defaults): s
-                   for s in inv.servers}
+                   for s in servidores}
         for fut, server in list(futures.items()):
             try:
                 res = fut.result()
