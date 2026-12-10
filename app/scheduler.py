@@ -552,6 +552,10 @@ def iniciar_automatico(server, inv: Inventory, r: dict, apos_s: float, agora: fl
               and not inicio.startswith("disab")):
             st = str(s.get("status"))
             acao = "start"
+            if s.get("irma_no_ar") and agora - desde.get(chave, agora) < _PENDENTE_S:
+                # quem para a mao para uma instancia de cada vez: 5 min parada
+                # com a irma no ar ja nao e o intervalo entre as duas
+                continue
             if "Pending" in st:
                 if agora - desde.get(chave, agora) < _PENDENTE_S:
                     continue         # o Windows ainda esta mexendo nele

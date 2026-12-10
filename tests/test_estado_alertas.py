@@ -672,6 +672,13 @@ def test_incidente_34_instancia_manual_alerta_e_sobe(ambiente, partidas):
     msgs = ambiente.ciclo(**manual34())
     assert ("raised", "svc:RM.Host.Service1") in kinds(ambiente.banco)
     assert any("início manual" in m for m in msgs)
+    assert partidas.chamadas == []        # pode ser o intervalo entre parar uma e a outra
+    ambiente.passar(0.05)
+    assert partidas.chamadas == []
+    ambiente.ciclo(**manual34())
+    assert partidas.chamadas == []
+    ambiente.passar(0.04)                 # 5,4 min parada com a irma no ar
+    msgs = ambiente.ciclo(**manual34())
     assert partidas.chamadas == ["RM.Host.Service1"]
     assert any("em início manual, com o RM.Host.Service no ar" in m for m in msgs)
     ambiente.passar(0.02)
