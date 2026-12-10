@@ -74,6 +74,24 @@
         </div>
       </div>
 
+      {% if d.sql %}{% set sq = d.sql %}{% set sp = sqlmon.problemas(sq, th) %}
+      <div class="card-sec">
+        <span class="sec-k">Banco</span>
+        <div class="pills">
+          {% if sq.erro %}<span class="pill {{ 'red' if 'SQL' in sp else 'amber' }} chip-link" data-href="/bancos" title="{{ sq.erro }}">&#9888; SQL Server sem resposta ({{ sq.falhas_seq }}x)</span>
+          {% else %}
+            {% set nb = sq.bloqueios | sum(attribute='bloqueados') %}
+            <span class="pill {{ 'red' if 'SQLBLOQ' in sp else ('amber' if nb else 'green') }} chip-link" data-href="/bancos" title="Sessões esperando outra liberar um bloqueio">{% if nb %}&#128274; {{ nb }} sessão(ões) esperando bloqueio{% else %}<span class="d"></span>Sem bloqueio{% endif %}</span>
+            {% for b in sq.backups if b.rm %}<span class="pill {{ 'red' if ('SQLBKPRM:' ~ b.banco) in sp else 'green' }} chip-link" data-href="/bancos" title="Último backup completo do banco do RM: {{ b.full or 'nenhum' }}">Backup {{ b.banco }}: {{ ('há ' ~ b.idade_h ~ ' h') if b.idade_h is not none else 'nenhum' }}</span>{% endfor %}
+            {% set avisos = [] %}{% for k in sp if k != 'SQLBLOQ' and not k.startswith('SQLBKPRM:') %}{% set _ = avisos.append(k) %}{% endfor %}
+            {% if avisos %}<span class="pill amber chip-link" data-href="/bancos" title="{% for k in avisos %}{{ sp[k] }}{% if not loop.last %} | {% endif %}{% endfor %}">&#9888; {{ avisos | length }} {{ 'aviso' if avisos | length == 1 else 'avisos' }} no SQL</span>{% endif %}
+          {% endif %}
+          {% if d.events %}<span class="pill amber chip-link" data-href="/ocorrencias?server={{ chave }}" title="Ver as ocorrências deste servidor">{{ d.events | length }} {{ 'erro' if d.events | length == 1 else 'erros' }} no Windows (24h)</span>{% endif %}
+        </div>
+      </div>
+      {% endif %}
+
+      {% if not d.sql %}
       <div class="card-sec">
         <span class="sec-k">RM</span>
         <div class="pills">
@@ -106,6 +124,7 @@
           {% if d.events %}<span class="pill amber chip-link" data-href="/ocorrencias?server={{ chave }}" title="Ver as ocorrências deste servidor">{{ d.events | length }} {{ 'erro' if d.events | length == 1 else 'erros' }} no Windows (24h)</span>{% endif %}
         </div>
       </div>
+      {% endif %}
     {% else %}
       <div class="alert small">{{ d.error if d else 'aguardando a primeira coleta…' }}</div>
     {% endif %}

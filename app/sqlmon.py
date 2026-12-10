@@ -80,6 +80,43 @@ MOTIVO_LOG = {
 }
 
 
+# O que cada espera quer dizer, para a tela (o codigo vai junto, menor).
+_ESPERA_PREFIXO = (
+    ("LCK_M_", "esperando outra sessão liberar um bloqueio"),
+    ("PAGEIOLATCH_", "lendo do disco"),
+    ("PAGELATCH_", "disputa por página em memória (muito comum no tempdb)"),
+    ("WRITELOG", "gravando o arquivo de log"),
+    ("CXPACKET", "consulta em paralelo esperando as partes"),
+    ("CXSYNC", "consulta em paralelo esperando as partes"),
+    ("ASYNC_NETWORK_IO", "aplicação demorando a ler o resultado"),
+    ("SOS_SCHEDULER_YIELD", "disputa por processador"),
+    ("RESOURCE_SEMAPHORE", "consulta esperando memória para rodar"),
+    ("THREADPOOL", "sem threads livres no SQL"),
+    ("IO_COMPLETION", "operação de disco"),
+    ("BACKUP", "backup"),
+    ("PREEMPTIVE_", "chamada ao Windows"),
+    ("LATCH_", "disputa interna do SQL"),
+)
+
+
+def espera_texto(tipo: str) -> str:
+    for prefixo, texto in _ESPERA_PREFIXO:
+        if str(tipo or "").startswith(prefixo):
+            return texto
+    return "outra espera"
+
+
+def data_curta(v) -> str:
+    """'2026-12-10 01:34' -> '10/12 01:34' (o que o SQL devolve, sem fuso a converter)."""
+    s = str(v or "")
+    return f"{s[8:10]}/{s[5:7]} {s[11:16]}" if len(s) >= 16 else (s or "—")
+
+
+def motivo_log(reuso: str | None) -> str:
+    r = reuso or "NOTHING"
+    return "pode esvaziar" if r == "NOTHING" else MOTIVO_LOG.get(r, r.lower())
+
+
 # --------------------------------------------------------------------------
 # Consultas (so leitura)
 # --------------------------------------------------------------------------

@@ -415,3 +415,76 @@ def test_servidor_sem_jobrunner_e_sem_teto_nao_tem_o_painel(app_falso):
     app_falso.entrar()
     app_falso.estado.coletas[:] = [coleta(jobrunners=None)]
     assert "Teto de memória dos processos de job" not in app_falso.c.get("/server/app-34").text
+
+
+# ------------------------------------------------------------ bancos (SQL Server)
+
+def _bloco_sql():
+    from app import sqlmon
+    th = {"sql_bloqueio_s": 60}
+    bruto = {"inicio": "2026-12-09 05:00:00", "ligado_s": 90000,
+             "sessoes": {"usuario": 280, "ativas": 4, "esperando": 3},
+             "bloqueios": [{"sessao": 77, "login": "rm", "maquina": "SRV06N", "programa": "RM.Host",
+                            "banco": "CorporeRM_SGE", "status": "sleeping", "comando": "UPDATE FLAN SET X = 1",
+                            "bloqueados": 3, "espera_max_s": 140}],
+             "longas": [], "esperas_cum": {"LCK_M_X": 5000}, "deadlocks_cum": 1, "io_cum": [],
+             "volumes": [{"volume": "E:\\", "total_gb": 1000, "livre_gb": 40}],
+             "log": [{"banco": "ServiceDesk", "usado_pct": 97, "tamanho_mb": 684, "reuso": "LOG_BACKUP"}],
+             "backups": [{"banco": "CorporeRM_SGE", "estado": "ONLINE", "modelo": "FULL", "full": "2026-12-09 23:05",
+                          "diff": None, "log": "2026-12-10 09:00", "idade_h": 12}],
+             "agent": [{"job": "Limpeza da distribuição", "falhas": 5, "ultima": "2026-12-10 13:00"}],
+             "memoria": {"em_uso_gb": 41.7, "ple": 9000}}
+    a = sqlmon.montar(bruto, None, {"bancos_rm": ["CorporeRM_SGE"]}, th, 1.0)
+    b = sqlmon.montar(dict(bruto, esperas_cum={"LCK_M_X": 9000}), a, {"bancos_rm": ["CorporeRM_SGE"]}, th, 61.0)
+    return {k: v for k, v in b.items() if k != "_cum"}
+
+
+@pytest.fixture
+def com_banco(app_falso, monkeypatch):
+    banco = ServerConfig(name="fin-sge-db-60", host="10.10.10.60", env="fin", role="db",
+                         services=["MSSQLSERVER"], sql={"bancos_rm": ["CorporeRM_SGE"]}, autocorrecao=False)
+    main.STATE["inv"].servers.append(banco)
+    app_falso.estado.coletas.append(coleta(server="fin-sge-db-60", jobrunners=None, app_ok=None,
+                                           services=[{"name": "MSSQLSERVER", "status": "Running"}],
+                                           sql=_bloco_sql()))
+    return app_falso
+
+
+def test_bancos_exige_login(app_falso):
+    r = app_falso.c.get("/bancos", follow_redirects=False)
+    assert r.status_code == 302 and r.headers["location"] == "/login"
+
+
+def test_bancos_sem_banco_explica_como_incluir(app_falso):
+    app_falso.entrar()
+    assert "role: db" in app_falso.c.get("/bancos").text
+
+
+def test_bancos_mostra_o_bloqueio_e_o_resto(com_banco):
+    com_banco.entrar()
+    html = com_banco.c.get("/bancos").text
+    assert "Quem está segurando as outras sessões" in html and "SRV06N" in html and "UPDATE FLAN SET X = 1" in html
+    assert "esperando outra sessão liberar um bloqueio" in html            # LCK_M_X em portugues
+    assert "ServiceDesk: 97% usado" in html and "aguardando backup do log" in html
+    assert "Limpeza da distribuição" in html and "Banco do RM CorporeRM_SGE" in html
+    assert "E:\\ 96% ocupado" in html
+
+
+@pytest.mark.parametrize("rota", ["/", "/server/fin-sge-db-60", "/tv", "/ocorrencias"])
+def test_telas_com_banco_renderizam(com_banco, rota):
+    com_banco.entrar()
+    r = com_banco.c.get(rota)
+    assert r.status_code == 200, r.text[:500]
+
+
+def test_painel_mostra_a_linha_do_banco(com_banco):
+    com_banco.entrar()
+    html = com_banco.c.get("/").text
+    assert "3 sessão(ões) esperando bloqueio" in html and "Backup CorporeRM_SGE: há 12 h" in html
+    assert "aviso" in html and "no SQL" in html
+
+
+def test_rotulos_das_chaves_sql():
+    assert main._problema_label("SQLBKPRM:CorporeRM_SGE") == "Backup do banco do RM CorporeRM_SGE"
+    assert main._problema_label("DISK:E") == "Disco E:"
+    assert main._problema_label("SQLBLOQ") == "Bloqueio no banco"

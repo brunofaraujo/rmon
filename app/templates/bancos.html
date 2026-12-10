@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% from "_sql_bloco.html" import painel_sql %}
+{% block title %}Bancos de dados - RMonitor{% endblock %}
+{% block head %}<meta http-equiv="refresh" content="{{ ui_refresh }}">{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Bancos de dados</h1>
+    <div class="sub">O que está acontecendo dentro do SQL Server de cada banco do RM: quem está travando quem,
+      consultas demoradas, disco, log e backups &middot; atualiza sozinho a cada {{ ui_refresh }} segundos</div>
+  </div>
+  <a class="btn" href="/bancos">&#8635; Atualizar</a>
+</div>
+
+{% if not bancos %}
+<div class="alert info">Nenhum servidor de banco no inventário. Para incluir um, acrescente ao
+  <span class="mono">servers.yaml</span> o servidor com <span class="mono">role: db</span> e o bloco
+  <span class="mono">sql</span> (veja docs/CONFIGURACAO.md).</div>
+{% endif %}
+
+{% for b in bancos %}
+  {% if not b.alcancavel %}<div class="alert small">{{ b.titulo }}: o Windows não respondeu ao WinRM na última coleta ({{ b.erro_winrm }}). A leitura do SQL abaixo é independente.</div>{% endif %}
+  {{ painel_sql(b.sql, th, b.nome, b.titulo ~ ' · ' ~ b.ambiente, link=True) }}
+{% endfor %}
+{% endblock %}

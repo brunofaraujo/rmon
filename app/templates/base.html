@@ -26,6 +26,7 @@
     <nav class="nav">
       <a href="/" class="{{ 'active' if path == '/' else '' }}">Painel</a>
       <a href="/jobs" class="{{ 'active' if path.startswith('/jobs') else '' }}" title="Jobs do RM: execuções, erros e fila">Jobs</a>
+      <a href="/bancos" class="{{ 'active' if path.startswith('/bancos') else '' }}" title="SQL Server dos bancos do RM: bloqueios, consultas demoradas, disco, log e backups">Bancos</a>
       <a href="/ocorrencias" class="{{ 'active' if path.startswith('/ocorrencias') else '' }}" title="Problemas abertos e histórico de alertas">Ocorrências</a>
       <a href="/pacotes" class="{{ 'active' if path.startswith('/pacotes') else '' }}" title="Versões do RM e do software TOTVS em cada servidor">Software</a>
       <a href="/sessions" class="{{ 'active' if path.startswith('/sessions') else '' }}" title="Usuários conectados por área de trabalho remota">Sessões</a>

@@ -1,0 +1,115 @@
+{# O que se ve de dentro do SQL Server de um banco (app/sqlmon.py). Usado em
+   /bancos (todos os bancos) e em /server/<nome> (so aquele). `sq` e o bloco da
+   ultima coleta; `th` os limiares; `probs` o veredito de sqlmon.problemas. #}
+{% macro painel_sql(sq, th, nome, titulo=None, link=False) %}
+{% set probs = sqlmon.problemas(sq, th) %}
+<div class="panel sqlp" id="sql">
+  <h2>{% if link %}<a class="linkish" href="/server/{{ nome }}">{{ titulo or (nome | nome) }}</a>{% else %}{{ titulo or 'SQL Server' }}{% endif %}
+    <span class="src-tag sql">SQL</span>
+    {% if sq and not sq.erro %}<span class="muted small">ligado há {{ sqlmon.duracao(sq.ligado_s) }}
+      {% if sq.sessoes %}&middot; {{ sq.sessoes.usuario }} conexões &middot; {{ sq.sessoes.ativas }} {{ 'consulta rodando' if sq.sessoes.ativas == 1 else 'consultas rodando' }} agora{% endif %}
+      {% if sq.memoria and sq.memoria.em_uso_gb is not none %}&middot; {{ sq.memoria.em_uso_gb }} GB de memória{% endif %}</span>{% endif %}
+  </h2>
+
+  {% if not sq %}
+    <div class="alert info small">Aguardando a primeira leitura do SQL Server.</div>
+  {% elif sq.erro %}
+    <div class="alert {{ '' if 'SQL' in probs else 'info' }} small">O RMon não conseguiu consultar o SQL Server
+      ({{ sq.falhas_seq }} {{ 'vez seguida' if sq.falhas_seq == 1 else 'vezes seguidas' }}): {{ sq.erro }}</div>
+  {% else %}
+    {% if sq.avisos %}<div class="muted small" style="margin-bottom:.6rem">Leitura parcial: {{ sq.avisos | join(' · ') }}</div>{% endif %}
+
+    {# ---- O que da para ver de longe ---- #}
+    <div class="pills" style="margin-bottom:.9rem">
+      {% if sq.bloqueios %}<span class="pill {{ 'red' if 'SQLBLOQ' in probs else 'amber' }}"><span class="d"></span>{{ sq.bloqueios | sum(attribute='bloqueados') }} sessão(ões) esperando bloqueio</span>
+      {% else %}<span class="pill green"><span class="d"></span>Nenhum bloqueio agora</span>{% endif %}
+      {% if sq.longas %}<span class="pill {{ 'amber' if 'SQLLONGA' in probs else '' }}">{{ sq.longas | length }} consulta(s) rodando há mais de 1 min</span>{% endif %}
+      {% if sq.deadlocks is not none %}<span class="pill {{ 'amber' if sq.deadlocks else 'green' }}" title="Duas sessões travadas uma na outra: o SQL derruba uma delas com erro (o usuário vê um erro estranho na aplicação)">{{ sq.deadlocks }} deadlock(s) no último minuto</span>{% endif %}
+      {% if 'SQLREINICIO' in probs %}<span class="pill amber">{{ probs.SQLREINICIO }}</span>{% endif %}
+      {% if sq.memoria and sq.memoria.ple is not none %}<span class="pill {{ 'amber' if sq.memoria.ple < 300 else '' }}" title="Quanto tempo, em média, uma página lida do disco fica na memória do SQL. Baixo (menos de 5 min) = o SQL relendo o disco o tempo todo.">páginas ficam {{ sqlmon.duracao(sq.memoria.ple) }} em memória</span>{% endif %}
+    </div>
+
+    {# ---- Bloqueios ---- #}
+    {% if sq.bloqueios %}
+    <h3 class="sqlh">Quem está segurando as outras sessões</h3>
+    <div class="table-wrap"><table class="tbl sqlt">
+      <thead><tr><th>Sessão</th><th>Quem</th><th>Banco</th><th>Esperando por ela</th><th>Há</th><th>Último comando</th></tr></thead>
+      <tbody>{% for b in sq.bloqueios %}
+        <tr class="{{ 'row-red' if b.espera_max_s >= th.sql_bloqueio_s else '' }}">
+          <td class="mono">{{ b.sessao }}{% if b.status == 'sleeping' %} <span class="muted small" title="A sessão não está executando nada: abriu uma transação e não terminou (comum quando a aplicação travou ou o usuário deixou uma tela aberta)">ociosa</span>{% endif %}</td>
+          <td>{{ b.login or '?' }}{% if b.maquina %} em <b>{{ b.maquina }}</b>{% endif %}{% if b.programa %}<div class="muted small">{{ b.programa }}</div>{% endif %}</td>
+          <td>{{ b.banco or '?' }}</td>
+          <td class="mono">{{ b.bloqueados }}</td>
+          <td class="mono">{{ sqlmon.duracao(b.espera_max_s) }}</td>
+          <td class="cmd">{{ b.comando or '—' }}</td>
+        </tr>{% endfor %}</tbody>
+    </table></div>
+    {% endif %}
+
+    {# ---- Consultas longas ---- #}
+    {% if sq.longas %}
+    <h3 class="sqlh">Consultas rodando há mais de 1 minuto</h3>
+    <div class="table-wrap"><table class="tbl sqlt">
+      <thead><tr><th>Sessão</th><th>Quem</th><th>Banco</th><th>Rodando há</th><th>Esperando</th><th>Comando</th></tr></thead>
+      <tbody>{% for x in sq.longas %}
+        <tr class="{{ 'row-amber' if x.duracao_s >= th.sql_longa_min * 60 else '' }}">
+          <td class="mono">{{ x.sessao }}</td>
+          <td>{{ x.login or '?' }}{% if x.maquina %} em <b>{{ x.maquina }}</b>{% endif %}{% if x.programa %}<div class="muted small">{{ x.programa }}</div>{% endif %}</td>
+          <td>{{ x.banco or '?' }}</td>
+          <td class="mono">{{ sqlmon.duracao(x.duracao_s) }}</td>
+          <td>{% if x.espera %}{{ sqlmon.espera_texto(x.espera) }}{% else %}<span class="muted">executando</span>{% endif %}</td>
+          <td class="cmd">{{ x.comando or '—' }}</td>
+        </tr>{% endfor %}</tbody>
+    </table></div>
+    {% endif %}
+
+    <div class="sql-cols">
+      {# ---- Esperas ---- #}
+      <div>
+        <h3 class="sqlh">Com o que o SQL gastou o último minuto</h3>
+        {% if sq.esperas is none %}<div class="muted small">Aparece a partir da segunda leitura.</div>
+        {% elif not (sq.esperas | selectattr('ms', 'ge', 100) | list) %}<div class="muted small">Nenhuma espera relevante.</div>
+        {% else %}<ul class="sql-lista">{% for e in sq.esperas if e.ms >= 100 %}
+          <li><b class="mono">{{ (e.ms / 1000) | round(1) }} s</b> {{ sqlmon.espera_texto(e.tipo) }} <span class="muted small mono">{{ e.tipo }}</span></li>{% endfor %}</ul>{% endif %}
+      </div>
+      {# ---- Disco ---- #}
+      <div>
+        <h3 class="sqlh">Disco</h3>
+        <div class="pills" style="margin-bottom:.5rem">{% for v in sq.volumes %}{% set usado = ((1 - (v.livre_gb or 0) / v.total_gb) * 100) | round | int if v.total_gb else 0 %}
+          <span class="pill {{ 'red' if usado >= th.disk_pct else '' }}">{{ v.volume }} {{ usado }}% ocupado &middot; {{ v.livre_gb | round | int }} GB livres</span>{% endfor %}</div>
+        {% if sq.io %}<ul class="sql-lista">{% for x in sq.io[:5] if x.leituras or x.escritas %}
+          <li class="{{ 'txt-amber' if (x.leitura_ms or 0) >= th.sql_lat_ms and x.leituras >= 20 else '' }}"><b>{{ x.banco }}</b>: leitura {{ x.leitura_ms if x.leitura_ms is not none else '—' }} ms &middot; gravação {{ x.escrita_ms if x.escrita_ms is not none else '—' }} ms <span class="muted small">({{ x.leituras }} {{ 'leitura' if x.leituras == 1 else 'leituras' }})</span></li>{% endfor %}</ul>
+        <div class="muted small">Tempo médio de cada leitura e gravação no último minuto. Acima de {{ th.sql_lat_ms }} ms o disco está segurando o banco.</div>
+        {% endif %}
+      </div>
+    </div>
+
+    {# ---- Log ---- #}
+    <h3 class="sqlh">Arquivo de log de cada banco</h3>
+    <div class="pills">{% for x in sq.log if (x.usado_pct or 0) >= 50 or (x.reuso and x.reuso != 'NOTHING' and (x.usado_pct or 0) >= 30) %}
+      <span class="pill {{ 'amber' if ('SQLLOG:' ~ x.banco) in probs else '' }}" title="{{ x.tamanho_mb }} MB">{{ x.banco }}: {{ x.usado_pct }}% usado &middot; {{ sqlmon.motivo_log(x.reuso) }}</span>
+    {% else %}<span class="muted small">Nenhum log acima de 50% de uso.</span>{% endfor %}</div>
+
+    {# ---- Backups ---- #}
+    {% set atrasados = sq.backups | selectattr('banco', 'ne', 'tempdb') | list %}
+    <h3 class="sqlh">Backups</h3>
+    {% set ruins = [] %}{% for b in atrasados %}{% if ('SQLBKP:' ~ b.banco) in probs or ('SQLBKPRM:' ~ b.banco) in probs %}{% set _ = ruins.append(b) %}{% endif %}{% endfor %}
+    {% for b in atrasados if b.rm %}<div class="pills" style="margin-bottom:.4rem"><span class="pill {{ 'red' if ('SQLBKPRM:' ~ b.banco) in probs else 'green' }}">Banco do RM {{ b.banco }}: último completo {{ sqlmon.data_curta(b.full) if b.full else 'nenhum' }}{% if b.diff %} &middot; diferencial {{ sqlmon.data_curta(b.diff) }}{% endif %}{% if b.log %} &middot; log {{ sqlmon.data_curta(b.log) }}{% endif %}</span></div>{% endfor %}
+    {% if ruins %}<div class="pills" style="margin-bottom:.4rem">{% for b in ruins if not b.rm %}<span class="pill amber">{{ b.banco }}: {{ ('último completo há ' ~ b.idade_h ~ ' h') if b.idade_h is not none else 'sem backup completo em 90 dias' }}</span>{% endfor %}</div>{% endif %}
+    <details class="small"><summary>Todos os bancos ({{ atrasados | length }})</summary>
+      <div class="table-wrap"><table class="tbl sqlt">
+        <thead><tr><th>Banco</th><th>Situação</th><th>Recuperação</th><th>Último completo</th><th>Diferencial</th><th>Log</th></tr></thead>
+        <tbody>{% for b in atrasados | sort(attribute='banco') %}
+          <tr><td>{{ b.banco }}{% if b.rm %} <span class="pill green small">RM</span>{% endif %}{% if b.ignorar %} <span class="muted small" title="Fora da cobrança de backup (bloco sql.ignorar_backup do inventário)">não cobrado</span>{% endif %}</td>
+            <td>{{ 'no ar' if b.estado == 'ONLINE' else b.estado | lower }}</td><td>{{ {'FULL': 'completa', 'SIMPLE': 'simples', 'BULK_LOGGED': 'em massa'}.get(b.modelo, b.modelo) }}</td>
+            <td class="mono">{{ sqlmon.data_curta(b.full) }}</td><td class="mono">{{ sqlmon.data_curta(b.diff) }}</td><td class="mono">{{ sqlmon.data_curta(b.log) }}</td></tr>{% endfor %}</tbody>
+      </table></div>
+    </details>
+
+    {# ---- Agent ---- #}
+    <h3 class="sqlh">Jobs do SQL Agent</h3>
+    {% if sq.agent %}<ul class="sql-lista">{% for j in sq.agent %}<li class="txt-amber"><b>{{ j.job }}</b>: falhou {{ j.falhas }}x nas últimas 24 h, a última às {{ (j.ultima or '')[11:16] }}, e não voltou a rodar bem</li>{% endfor %}</ul>
+    {% else %}<div class="muted small">Nenhum job falhando agora.</div>{% endif %}
+  {% endif %}
+</div>
+{% endmacro %}
