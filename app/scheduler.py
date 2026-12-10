@@ -142,7 +142,11 @@ DEFAULT_ALERTS = {"disk_pct": 90, "mem_pct": 90, "app_ms": 3000, "jobs_failed": 
 # resolve e o usuario que pediu o job, no horario dele. O que continua acordando
 # alguem e a fila travada (JOBQUEUE) e a falha em bloco (JOBFAIL), que sao
 # problema de infraestrutura.
-AVISOS = frozenset({"JOBS", "JOBSQL"})
+# Memoria fisica alta (MEM) tambem: oscila em volta dos 90% e abria/fechava no
+# canal a cada poucos minutos (6 pares em 7 dias, ate no banco, onde o SQL Server
+# ocupa a memoria de proposito). O Bruno considerou inutil (10/12/2026). O que
+# derruba servidor e a memoria RESERVADA (COMMIT), que continua no Telegram.
+AVISOS = frozenset({"JOBS", "JOBSQL", "MEM"})
 
 # Uptime abaixo do qual agente de coleta parado nao e problema (partida atrasada)
 AGENTE_CARENCIA_S = 10 * 60
