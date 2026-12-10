@@ -646,12 +646,13 @@ time a ignorar o canal.
 |---|---|---|---|
 | `JOBS` | jobs terminaram com erro na janela | **não** | âmbar |
 | `JOBSQL` | o RMon não conseguiu ler os jobs no SQL | **não** | âmbar |
+| `MEM` | memória física ≥ `mem_pct` (oscila; no banco o SQL ocupa de propósito) | **não** | âmbar |
 | `JOBQUEUE` | fila travada: trabalho preso **e** nada concluindo (ver abaixo) | sim | vermelho |
 | `JOBFAIL` | a janela inteira falhou, nenhum sucesso | sim | vermelho |
 | `JOBCARGA` | jobs que o servidor não conseguiu nem **carregar** (ver abaixo) | sim | vermelho |
 | `DLLBLOQ` | DLL da pasta `Custom` bloqueada pelo Windows | sim | âmbar |
 | `DOWN`, `APP`, `svc:*` | servidor/serviço/aplicação fora | sim | vermelho |
-| demais (`MEM`, `DISK`, `COMMIT`, `broker:*`, `APPSLOW`) | capacidade e integridade | sim | âmbar |
+| demais (`DISK`, `COMMIT`, `broker:*`, `APPSLOW`) | capacidade e integridade | sim | âmbar |
 
 Os avisos continuam **registrados** no `alerts_log` e visíveis em `/ocorrencias` — o que
 muda é só o empurrão no celular. A lista está em `scheduler.AVISOS`/`scheduler.CRITICOS`.

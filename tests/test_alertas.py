@@ -37,6 +37,8 @@ def fila(**kw):
 def test_avisos_nao_notificam():
     assert not scheduler.notifica("JOBS")
     assert not scheduler.notifica("JOBSQL")
+    assert not scheduler.notifica("MEM")          # memoria fisica alta: so painel e resumo
+    assert scheduler.notifica("COMMIT")           # memoria reservada perto do limite continua
     assert scheduler.notifica("JOBQUEUE")
     assert scheduler.notifica("svc:RM.Host.Service")
 
