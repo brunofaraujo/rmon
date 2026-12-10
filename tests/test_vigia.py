@@ -40,7 +40,7 @@ def vigia(tmp_path):
         env = {**os.environ, "PATH": f"{bin_}{os.pathsep}{os.environ['PATH']}",
                "FAKE_HEALTH": health or "", "FAKE_PING": "1" if ping else "0",
                "VIGIA_ENV": str(tmp_path / "nao-existe.env"), "VIGIA_ESTADO": str(tmp_path / "estado"),
-               "VIGIA_SAIDA": str(saida), "VIGIA_AGORA": str(agora), "TZ": "America/Recife", **extra}
+               "VIGIA_SAIDA": str(saida), "VIGIA_AGORA": str(agora), "TZ": "UTC", **extra}
         r = subprocess.run([BASH, str(SCRIPT)], env=env, capture_output=True, text=True, timeout=30)
         assert r.returncode == 0, r.stderr
         novo = (saida.read_text(encoding="utf-8") if saida.exists() else "")[len(antes):]
@@ -77,6 +77,23 @@ def test_fora_do_ar_avisa_uma_vez_lembra_e_volta(vigia):
     volta = vigia(OK % 10, T0 + 5 * 3600)
     assert len(volta) == 1 and volta[0].startswith("✅ RMon voltou. Ficou fora do ar por 5h00")
     assert vigia(OK % 10, T0 + 5 * 3600 + 120) == []
+
+
+@sem_bash
+def test_hora_no_fuso_de_recife_mesmo_com_a_maquina_em_utc(vigia):
+    """O .161 roda em UTC: a mensagem dizia 13:10 para uma queda das 10:10."""
+    # T0 = 1_796_000_000 = 2026-11-30 00:53:20 UTC = 21:53 de 29/11 em Recife
+    vigia(None, T0)
+    msgs = vigia(None, T0 + 120)
+    assert "desde 21:53 de 29/11" in msgs[0]
+
+
+@sem_bash
+def test_fuso_configuravel(vigia, tmp_path):
+    (tmp_path / "vigia.env").write_text("VIGIA_TZ=UTC\n")
+    extra = {"VIGIA_ENV": str(tmp_path / "vigia.env")}
+    vigia(None, T0, **extra)
+    assert "desde 00:53 de 30/11" in vigia(None, T0 + 120, **extra)[0]
 
 
 @sem_bash
