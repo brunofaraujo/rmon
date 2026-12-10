@@ -486,3 +486,46 @@ def test_sonda_de_15s_mede_o_ritmo_numa_janela_de_45s():
 def test_sem_leitura_de_45s_nao_mede_ritmo():
     hist = {"9|2026-10-19 09:24:38": [(1000 - 30, 100), (1000 - 15, 500)]}
     assert scheduler.jobrunners_a_encerrar({"top": [proc(9, 2000)]}, hist, TH, 1000) == []
+
+
+# ---- instancia em inicio Manual parada com a irma no ar (.34, 25/11 a 10/12/2026)
+
+def _rm(status1="Stopped", start1="Manual", status0="Running", start0="Manual"):
+    return {"services": [
+        {"name": "RM.Host.Service", "status": status0, "start": start0, "src": "auto"},
+        {"name": "RM.Host.Service1", "status": status1, "start": start1, "src": "auto"},
+        {"name": "W3SVC", "status": "Running", "start": "Auto"}]}
+
+
+def test_instancia_manual_parada_com_a_irma_no_ar_e_falha():
+    r = _rm()
+    scheduler.marcar_instancia_manual(r)
+    s1 = r["services"][1]
+    assert s1["irma_no_ar"] == "RM.Host.Service"
+    assert scheduler.service_down(s1)
+    assert "início manual" in scheduler.texto_servico(s1)
+    assert not r["services"][0].get("irma_no_ar")
+
+
+def test_familia_inteira_parada_em_manual_e_de_proposito():
+    """O instalador da TOTVS para as duas e as deixa em Manual: nao e falha."""
+    r = _rm(status0="Stopped")
+    scheduler.marcar_instancia_manual(r)
+    assert not any(s.get("irma_no_ar") for s in r["services"])
+    assert not any(scheduler.service_down(s) for s in r["services"] if s.get("src") == "auto")
+
+
+def test_desabilitada_ou_de_outra_familia_nao_conta():
+    r = _rm(start1="Disabled")
+    scheduler.marcar_instancia_manual(r)
+    assert not r["services"][1].get("irma_no_ar")
+    r = {"services": [{"name": "RM.Host.Service", "status": "Running", "start": "Auto", "src": "auto"},
+                      {"name": "RM.Host.Cleanner", "status": "Stopped", "start": "Manual", "src": "auto"}]}
+    scheduler.marcar_instancia_manual(r)
+    assert not r["services"][1].get("irma_no_ar")
+
+
+def test_sem_servicos_nao_quebra():
+    r = {"reachable": False}
+    scheduler.marcar_instancia_manual(r)
+    assert "services" not in r

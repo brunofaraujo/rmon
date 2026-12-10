@@ -89,6 +89,11 @@ DEFAULTS: dict[str, Any] = {
     "max_drains_day": 2,
     # Acao que falhou (WinRM engasgado) so e repetida depois deste intervalo.
     "retry_min": 5,
+    # No fora do NLB que nao volta sozinho (falta alguma condicao do
+    # reingresso) por este tempo vira mensagem, uma por episodio. O .34 ficou
+    # fora de 09/12 23:12 a 10/12 10:33 esperando o RM.Host.Service1 sem
+    # ninguem saber. 0 = desligado.
+    "out_blocked_min": 15,
     # No fora do NLB que o RMon NAO drenou (manutencao manual, reboot com
     # atualizacao...): reingressar sozinho quando estiver apto?
     "rejoin_unowned": False,
@@ -298,6 +303,11 @@ def rejoin_gaps(v: dict, st: dict, cfg: dict, cluster_vazio: bool = False) -> li
 
 # ---------------------------------------------------------------- decisao
 
+def _duracao(seg: float) -> str:
+    m = int(seg // 60)
+    return f"{m} min" if m < 60 else f"{m // 60}h{m % 60:02d}"
+
+
 def _note(st: dict, cat: str, val: str) -> bool:
     """Marca a situacao corrente do no numa categoria; True se ela e NOVA.
 
@@ -442,7 +452,8 @@ def evaluate(vistas: list[dict], state: dict, cfg: dict, now: float,
         if status in ATIVOS:
             st["good_since"] = None
             st["rejoin_gaps"] = []
-            _clear(st, "out", "rejoin")
+            st["fora_desde"] = None
+            _clear(st, "out", "rejoin", "preso")
             if st.get("owned"):
                 # voltou ao NLB por fora (alguem deu start na mao)
                 st["owned"] = False
@@ -470,10 +481,18 @@ def evaluate(vistas: list[dict], state: dict, cfg: dict, now: float,
         saude[v["name"]] = False
         if em_hold(v["name"]):
             st["good_since"] = None
+            st["fora_desde"] = None      # em manutencao, fora e de proposito
             continue
         vazio = v.get("cluster") not in com_ativo
         falta = rejoin_gaps(v, st, cfg, cluster_vazio=vazio)
         st["rejoin_gaps"] = falta
+        st["fora_desde"] = st.get("fora_desde") or now
+        preso_s = float(cfg.get("out_blocked_min") or 0) * 60
+        if falta and preso_s and now - st["fora_desde"] >= preso_s and _note(st, "preso", "sim"):
+            decisoes.append(_decision(
+                v, "out_blocked",
+                f"fora do balanceamento ({status_label(status)}) há {_duracao(now - st['fora_desde'])} "
+                "e não volta sozinho. Falta: " + "; ".join(falta)))
         dono = bool(st.get("owned"))
         if not dono and not cfg.get("rejoin_unowned") and _note(st, "out", "unowned"):
             decisoes.append(_decision(
@@ -698,7 +717,7 @@ ICON = {"drain": "\U0001F500", "reset_unreachable": "\U0001F504", "rejoin": "✅
         "would_drain": "\U0001F7E0", "would_reset": "\U0001F7E0",
         "unreachable_crit": "\U0001F534", "unreachable_alive": "⚠️",
         "would_rejoin": "\U0001F7E2", "blocked": "⛔", "unreachable_sick": "\U0001F534",
-        "out_unowned": "⚠️", "recovered": "\U0001F7E2", "nlb_error": "⚠️",
+        "out_unowned": "⚠️", "out_blocked": "\U0001F534", "recovered": "\U0001F7E2", "nlb_error": "⚠️",
         "failed": "❌"}
 
 
