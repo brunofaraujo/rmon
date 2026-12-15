@@ -730,12 +730,64 @@ def test_problema_que_dura_avisa_uma_vez_com_o_tempo_e_depois_resolve(ambiente, 
     assert len(msgs) == 1 and "resolvido" in msgs[0]
 
 
-def test_sem_contato_ja_confirmado_pelas_coletas_avisa_na_hora(ambiente, confirma5):
+def _sem_contato_por(ambiente, minutos, **extra):
+    """Coletas sem contato, uma por minuto; devolve tudo o que foi ao Telegram."""
+    enviadas = []
+    for _ in range(minutos):
+        enviadas += ambiente.ciclo(**{**sem_contato(), **extra})
+        ambiente.passar(MINUTO)
+    return enviadas
+
+
+def test_reboot_curto_nao_vai_ao_telegram(ambiente, confirma5):
+    """Dez/2026: reinicio do Windows Update = 2-3 min sem contato, 4 mensagens cada."""
     ambiente.ciclo(**ok())
-    ambiente.ciclo(**sem_contato())
-    ambiente.ciclo(**sem_contato())
+    assert _sem_contato_por(ambiente, 4) == []
+    assert ambiente.ciclo(**ok(uptime_sec=120)) == []
+    # o painel e as ocorrencias continuam com o registro
+    assert kinds(ambiente.banco) == [("raised", "DOWN"), ("resolved", "DOWN")]
+
+
+def test_sem_contato_que_dura_avisa_depois_da_confirmacao(ambiente, confirma5):
+    ambiente.ciclo(**ok())
+    enviadas = _sem_contato_por(ambiente, 7)     # abre na 3a coleta, +5 min
+    assert enviadas == []
     msgs = ambiente.ciclo(**sem_contato())
-    assert len(msgs) == 1 and "sem contato" in msgs[0]
+    assert len(msgs) == 1 and "sem contato" in msgs[0] and "(há 5min)" in msgs[0]
+
+
+def test_winrm_travado_com_sql_respondendo_espera_mais(ambiente, confirma5):
+    """O .60 (12-14/12): SQL Server respondendo o tempo todo, so o WinRM lento."""
+    ambiente.ciclo(**ok())
+    enviadas = []
+    for _ in range(17):          # o DOWN abre na 3a coleta; 14 min depois, nada
+        enviadas += ambiente.ciclo(**sem_contato(), sql={"ts": ambiente.relogio[0], "erro": None})
+        ambiente.passar(MINUTO)
+    assert enviadas == []
+    msgs = ambiente.ciclo(**sem_contato(), sql={"ts": ambiente.relogio[0], "erro": None})
+    assert len(msgs) == 1 and "só o WinRM travou" in msgs[0] and "SQL Server" in msgs[0]
+
+
+def test_sql_que_tambem_parou_nao_segura_o_aviso(ambiente, confirma5):
+    ambiente.ciclo(**ok())
+    velho = {"ts": ambiente.relogio[0] - 3600, "erro": None}
+    assert _sem_contato_por(ambiente, 7, sql=velho) == []
+    assert len(ambiente.ciclo(**sem_contato(), sql=velho)) == 1
+
+
+def test_resolvido_diz_que_o_servidor_reiniciou(ambiente, confirma5):
+    ambiente.ciclo(**ok())
+    _sem_contato_por(ambiente, 9)
+    msgs = ambiente.ciclo(**ok(uptime_sec=180))
+    assert len(msgs) == 1 and "resolvido" in msgs[0] and "reiniciou" in msgs[0]
+    assert "reiniciou" in ambiente.banco.alertas[-1][3]
+
+
+def test_resolvido_sem_reboot_nao_fala_em_reinicio(ambiente, confirma5):
+    ambiente.ciclo(**ok())
+    _sem_contato_por(ambiente, 9)
+    msgs = ambiente.ciclo(**ok(uptime_sec=30 * 86400))
+    assert len(msgs) == 1 and "resolvido" in msgs[0] and "reiniciou" not in msgs[0]
 
 
 def test_lembrete_so_do_que_foi_avisado(ambiente, confirma5):

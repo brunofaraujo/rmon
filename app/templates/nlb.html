@@ -26,7 +26,8 @@
       <p><b>Servidor travado</b> (sem resposta do WinRM por {{ cfg.unreachable_cycles }} coletas seguidas e sem mandar dados ao Elastic
         há {{ (cfg.reset_elastic_mudo_sec / 60) | round | int }} min): se for máquina virtual, o RMon a reinicia pelo hypervisor (Incus).
         Ela volta fora do balanceamento e o RMon a devolve quando estiver pronta. No máximo {{ cfg.reset_max_day }} reinício(s) por
-        servidor em 24 horas. Servidor físico: só alerta crítico.</p>
+        servidor em 24 horas. Servidor físico: só alerta crítico, e só depois de {{ cfg.crit_unreachable_min | int }} min sem contato
+        (o reinício do Windows Update deixa o servidor 2 a 5 min sem WinRM e sem Elastic).</p>
       {% endif %}
     </div>
   </details>

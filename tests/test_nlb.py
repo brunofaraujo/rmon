@@ -32,8 +32,11 @@ def no(nome, status=1007, users=10, auth=6, sess=6, commit=30.0, reach=True,
 
 
 def cfg(**kw):
-    """Canal do Incus configurado por padrao; cada no e a VM "vm-<nome>"."""
-    return nlb.settings_for({"nlb": {"incus_ssh": "rmon-reset@hv", **kw}})
+    """Canal do Incus configurado por padrao; cada no e a VM "vm-<nome>".
+
+    O critico sem acao (no sem contato) sai na hora aqui; a espera dele
+    (`crit_unreachable_min`) tem testes proprios."""
+    return nlb.settings_for({"nlb": {"incus_ssh": "rmon-reset@hv", "crit_unreachable_min": 0, **kw}})
 
 
 def rodar(vistas, state, c, now):
@@ -417,6 +420,8 @@ def test_elastic_ainda_recebendo_dados_nao_reinicia():
         d += d_i
     assert kinds(d) == ["unreachable_alive"] and d[0]["action"] is None
     assert "só o WinRM travou" in d[0]["msg"]
+    # informativo: fica no painel e nas ocorrencias, nao vai ao Telegram
+    assert d[0]["notify"] is False
 
 
 def test_elastic_fora_do_ar_nao_autoriza_reset():
@@ -733,3 +738,28 @@ def test_aviso_de_preso_desligado():
     d, st = rodar([v] + saudaveis(), {}, c, T0)
     d, st = rodar([v] + saudaveis(), st, c, T0 + 60 * MIN)
     assert d == []
+
+
+# ------------------------------------------------------- dez/2026: menos alarme falso
+
+def test_critico_do_fisico_espera_o_reboot_terminar():
+    """.34 em 13/12: reboot do Windows Update, 3 min sem contato e sem Elastic, e saiu
+    "reinicie pelo console". So depois de `crit_unreachable_min` ainda mudo."""
+    c = nlb.settings_for({"nlb": {"incus_ssh": "rmon-reset@hv", "mode": "auto"}})
+    assert c["crit_unreachable_min"] == 10
+    st = conhecido(c)
+    d = []
+    for i in range(10):
+        t = T0 + (i + 1) * MIN
+        d_i, st = rodar([mudo("n1", t, vm=False)] + saudaveis(t), st, c, t)
+        d += d_i
+    assert d == []
+    t = T0 + 11 * MIN
+    d, st = rodar([mudo("n1", t, vm=False)] + saudaveis(t), st, c, t)
+    assert kinds(d) == ["unreachable_crit"] and d[0]["notify"]
+
+
+def test_reset_da_vm_continua_na_terceira_coleta_com_a_espera_padrao():
+    c = nlb.settings_for({"nlb": {"incus_ssh": "rmon-reset@hv", "mode": "auto"}})
+    d, _ = ciclos_sem_contato(c, conhecido(c), T0 + MIN, 3)
+    assert kinds(d) == ["reset_unreachable"]

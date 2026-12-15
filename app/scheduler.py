@@ -118,6 +118,10 @@ DEFAULT_ALERTS = {"disk_pct": 90, "mem_pct": 90, "app_ms": 3000, "jobs_failed": 
                   # problema so vai ao Telegram depois de tantos minutos aberto; o
                   # que some antes disso fica so no painel (0 = avisa na hora)
                   "confirma_min": 5,
+                  # sem contato (WinRM) com o Windows dando sinal de vida (SQL
+                  # Server respondendo ou Elastic recebendo dados) espera tanto
+                  # antes de virar mensagem: e o WinRM engasgado, nao o servidor
+                  "down_vivo_min": 15,
                   # hora do resumo diario dos alertas (-1 desliga)
                   "resumo_hora": 8,
                   # servico automatico parado cujo alerta abriu ate tantos min
@@ -158,24 +162,62 @@ AGENTE_CARENCIA_S = 10 * 60
 CRITICOS = frozenset({"DOWN", "APP", "JOBQUEUE", "JOBFAIL", "JOBCARGA", "PORTALVELHO"})
 
 
-# Ja chegam confirmados por varias coletas seguidas (down_after,
-# jobs_stuck_checks, bloqueio em 2 coletas): nao esperam o confirma_min.
-CONFIRMADOS_NA_COLETA = frozenset({"DOWN", "JOBQUEUE", "SQL", "SQLBLOQ"})
+# Ja chegam confirmados por varias coletas seguidas (jobs_stuck_checks,
+# bloqueio em 2 coletas): nao esperam o confirma_min.
+# O DOWN ficava aqui ate 15/12/2026 e foi a enxurrada de dezembro: 49 "sem
+# contato" em 5 dias, 45 resolvidos em ate 5 min (reboot do Windows Update,
+# WinRM engasgado no .60 com o SQL respondendo). Agora espera como os outros,
+# e mais (down_vivo_min) quando o Windows da sinal de vida.
+CONFIRMADOS_NA_COLETA = frozenset({"JOBQUEUE", "SQL", "SQLBLOQ"})
+
+# Ultima metrica no Elastic ha menos que isso = o Windows esta mandando dados
+ES_VIVO_S = 180
 
 
 def a_avisar(atual: dict[str, str], desde: dict[str, float], avisado: dict[str, float],
-             agora: float, confirma_s: float) -> list[str]:
+             agora: float, confirma_s: float,
+             espera: dict[str, float] | None = None) -> list[str]:
     """Problemas abertos cuja mensagem de abertura e devida agora.
 
     O problema aparece no painel na hora, mas so vira mensagem depois de
     `confirma_s` aberto. O que abre e fecha em 1-2 min (memoria oscilando em
     volta do limiar, aplicacao lenta num pico, servico que o guardiao sobe na
     hora) era um par alerta/resolvido inutil no canal. `avisado` marca o que ja
-    foi mandado: so esses ganham "resolvido" e lembrete.
+    foi mandado: so esses ganham "resolvido" e lembrete. `espera` troca o
+    `confirma_s` de chaves especificas (o DOWN com o Windows vivo).
     """
+    espera = espera or {}
     return [k for k in atual
             if notifica(k) and k not in avisado
-            and (k in CONFIRMADOS_NA_COLETA or agora - desde.get(k, agora) >= confirma_s)]
+            and (k in CONFIRMADOS_NA_COLETA
+                 or agora - desde.get(k, agora) >= espera.get(k, confirma_s))]
+
+
+def sinal_de_vida(result: dict, es_ts: float | None, agora: float) -> str | None:
+    """Quem prova que o Windows esta de pe com o WinRM mudo (None: ninguem)."""
+    if sqlmon.respondeu(result.get("sql"), agora):
+        return "o SQL Server responde"
+    try:
+        if es_ts and agora - float(es_ts) < ES_VIVO_S:
+            return "o Elastic recebe dados dele"
+    except (TypeError, ValueError):
+        pass
+    return None
+
+
+def texto_resolvido(chave: str, texto: str, result: dict, aberto_s: float) -> str:
+    """O "resolvido" do DOWN diz se o servidor voltou de um reboot (Windows
+    Update, queda) ou se so o WinRM tinha travado."""
+    if chave != "DOWN" or not result.get("reachable"):
+        return texto
+    try:
+        up = float(result.get("uptime_sec"))
+    except (TypeError, ValueError):
+        return texto
+    # o DOWN abre depois de `down_after` coletas: o boot comecou antes dele
+    if up < aberto_s + 600:
+        return f"{texto} (o servidor reiniciou: ligado há {_duracao(up)})"
+    return texto
 
 
 def notifica(chave: str) -> bool:
@@ -1711,11 +1753,18 @@ def poll_all(inv: Inventory, settings: Settings) -> None:
     except (TypeError, ValueError):
         intervalo = 0.0
     confirma = _minutos(th, "confirma_min") * 60
+    down_vivo = _minutos(th, "down_vivo_min") * 60
     for server, result in coletas:
         nome = server.name
         streak = 0 if result.get("reachable") else db.fail_streak(nome)
         probs = problems(result, th, streak, ref.get(nome),
                          estado.get(nome), filas.get(nome))
+        espera: dict[str, float] = {}
+        if "DOWN" in probs:
+            vivo = sinal_de_vida(result, vistos_es.get(nomes_es.get(nome) or ""), agora)
+            if vivo:
+                probs["DOWN"] += f" — o Windows está de pé ({vivo}): só o WinRM travou"
+                espera["DOWN"] = max(confirma, down_vivo)
         prev = _last.get(nome, {})
         atual, new_keys, gone_keys = transicoes(prev, probs, result)
         calados = {k for k in gone_keys if fora_do_monitoramento(k, result)}
@@ -1725,9 +1774,11 @@ def poll_all(inv: Inventory, settings: Settings) -> None:
             db.record_alert(nome, "raised", k, atual[k])
             desde[k] = agora          # avisado so quando a mensagem sair (a_avisar)
         ja_avisados = set(avisado)
+        resolvido: dict[str, str] = {}
         for k in gone_keys:
+            resolvido[k] = texto_resolvido(k, prev[k], result, agora - desde.get(k, agora))
             db.record_alert(nome, "resolved", k,
-                            prev[k] + (" (saiu do monitoramento)" if k in calados else ""))
+                            resolvido[k] + (" (saiu do monitoramento)" if k in calados else ""))
             desde.pop(k, None)
             avisado.pop(k, None)
         _last[nome] = atual
@@ -1737,12 +1788,12 @@ def poll_all(inv: Inventory, settings: Settings) -> None:
         # tela, mas nao vira mensagem: alerta que nao exige acao imediata
         # so ensina o time a ignorar o canal.
         msgs = []
-        for k in a_avisar(atual, desde, avisado, agora, confirma):
+        for k in a_avisar(atual, desde, avisado, agora, confirma, espera):
             aberto = agora - desde.get(k, agora)
             msgs.append("\U0001F534 " + atual[k] + (f" (há {_duracao(aberto)})" if aberto >= 60 else ""))
             avisado[k] = agora
         # "resolvido" so do que chegou a ser avisado: o resto nunca saiu do painel
-        msgs += ["\U0001F7E2 resolvido: " + prev[k] for k in gone_keys
+        msgs += ["\U0001F7E2 resolvido: " + resolvido[k] for k in gone_keys
                  if notifica(k) and k not in calados and k in ja_avisados]
         for k in lembretes_devidos(atual, avisado, agora, intervalo):
             aberto = _duracao(agora - desde.get(k, avisado[k]))
