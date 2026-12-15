@@ -455,6 +455,18 @@ def _quem(x: dict) -> str:
     return txt or "origem desconhecida"
 
 
+def respondeu(sql: dict | None, agora: float, janela_s: float = 180) -> bool:
+    """O SQL Server respondeu ao RMon agora ha pouco? Prova de que o Windows do
+    banco esta de pe mesmo com o WinRM mudo (.60 em 12-14/12/2026: o WinRM
+    engasgou 12 vezes e o SQL respondeu em todas)."""
+    if not isinstance(sql, dict) or sql.get("erro") or not sql.get("ts"):
+        return False
+    try:
+        return agora - float(sql["ts"]) < janela_s
+    except (TypeError, ValueError):
+        return False
+
+
 def problemas(sql: dict | None, th: dict) -> dict[str, str]:
     if not sql:
         return {}

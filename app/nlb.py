@@ -112,6 +112,11 @@ DEFAULTS: dict[str, Any] = {
     "unreachable_cycles": 3,
     "reset_elastic_mudo_sec": 180,
     "reset_max_day": 2,
+    # Critico SEM acao (fisico, sem Elastic, limite de resets) so depois de
+    # tantos min sem contato: o reboot do Windows Update leva 2-5 min sem WinRM
+    # nem Elastic e nao e "reinicie pelo console" (.34 em 11-14/12/2026). O
+    # reset pelo Incus nao espera. 0 = na hora.
+    "crit_unreachable_min": 10,
     # Canal SSH para o comando forcado do hypervisor (usuario@host).
     # Vazio = sem reset, so o alerta.
     "incus_ssh": "",
@@ -135,6 +140,10 @@ def settings_for(defaults: dict[str, Any] | None) -> dict[str, Any]:
     cfg["unreachable_cycles"] = max(1, int(cfg.get("unreachable_cycles") or 1))
     cfg["reset_elastic_mudo_sec"] = max(60, int(cfg.get("reset_elastic_mudo_sec") or 60))
     cfg["reset_max_day"] = max(0, int(cfg.get("reset_max_day") or 0))
+    try:
+        cfg["crit_unreachable_min"] = max(0.0, float(cfg.get("crit_unreachable_min") or 0))
+    except (TypeError, ValueError):
+        cfg["crit_unreachable_min"] = float(DEFAULTS["crit_unreachable_min"])
     cfg["hold"] = [str(x) for x in (cfg.get("hold") or [])]
     return cfg
 
@@ -535,13 +544,14 @@ def evaluate(vistas: list[dict], state: dict, cfg: dict, now: float,
             continue
         es, es_txt = elastic_confirma(v, st, cfg, now)
         if es == "vivo":
-            # o Windows segue mandando metricas: e o WinRM que travou
+            # o Windows segue mandando metricas: e o WinRM que travou. Fica no
+            # painel e nas ocorrencias; o "sem contato" do scheduler e a mensagem.
             if _note(st, "unreach", "vivo"):
                 decisoes.append(_decision(
                     vv, "unreachable_alive",
                     f"{resumo}, mas o Elastic ainda recebe dados dele ({es_txt}): o Windows "
                     "está de pé e só o WinRM travou. Não reiniciado; se os usuários reclamarem, "
-                    "reinicie pelo console"))
+                    "reinicie pelo console", new=False))
             continue
         st["resets"] = [t for t in (st.get("resets") or []) if now - t < 86400]
         vm = v.get("incus_vm") or ""
@@ -555,6 +565,8 @@ def evaluate(vistas: list[dict], state: dict, cfg: dict, now: float,
             impede = ("flapping", f"Elastic sem dados ({es_txt}), mas o RMon já reiniciou a VM "
                                   f"{len(st['resets'])}x em 24h: só aviso")
         if impede:
+            if now - float(st.get("mudo_desde") or now) < cfg["crit_unreachable_min"] * 60:
+                continue          # ainda pode ser o reboot do Windows Update
             if _note(st, "unreach", "crit:" + impede[0]):
                 decisoes.append(_decision(
                     vv, "unreachable_crit",

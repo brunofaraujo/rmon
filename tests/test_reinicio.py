@@ -9,7 +9,9 @@ from types import SimpleNamespace
 
 from app import db, incus, notify, reinicio
 
-CFG = reinicio.settings_for({})
+# O critico sem acao so sai depois de `crit_min` (testes proprios no fim):
+# aqui ele vale na hora, para os testes olharem o resto da regra.
+CFG = reinicio.settings_for({"reinicio": {"crit_min": 0}})
 T0 = 1_760_000_000.0
 VM = ("incus", "a VM vm-x pelo Incus")
 FISICO = ("", "")
@@ -104,7 +106,8 @@ def test_run_cycle_reinicia_vm_fora_do_nlb_e_registra(monkeypatch):
     fisico = SimpleNamespace(name="fin-sge-jobs-222", host="10.10.10.222", nlb=False, incus_vm="")
     no = SimpleNamespace(name="fin-sge-app-188", host="10.10.10.188", nlb=True, incus_vm="win2016")
     inv = SimpleNamespace(servers=[vm, fisico, no], winrm=None,
-                          defaults={"nlb": {"incus_ssh": "rmon-reset@10.10.10.161"}})
+                          defaults={"nlb": {"incus_ssh": "rmon-reset@10.10.10.161"},
+                                    "reinicio": {"crit_min": 0}})
     for i in range(3):
         es = {s.name: {"ok": True, "ts": T0 - 30 if i == 0 else None} for s in (vm, fisico)}
         reinicio.run_cycle(inv, {s.name: {"reachable": False} for s in inv.servers}, es, now=T0 + i * 120)
@@ -114,3 +117,62 @@ def test_run_cycle_reinicia_vm_fora_do_nlb_e_registra(monkeypatch):
     assert por["fin-sge-jobs-222"][2] == "unreachable_crit"
     assert "fin-sge-app-188" not in por
     assert len(enviadas) == 2
+
+
+# ------------------------------------------------------- dez/2026: menos alarme falso
+
+def test_so_o_winrm_travado_fica_no_painel(monkeypatch):
+    """Aviso "nao reiniciado" e informativo: registrado, mas nao vai ao Telegram."""
+    estado, alertas, enviadas = {}, [], []
+    monkeypatch.setattr(db, "get_config", lambda k, d=None: estado.get(k, d))
+    monkeypatch.setattr(db, "set_config", lambda k, v: estado.__setitem__(k, v))
+    monkeypatch.setattr(db, "record_alert", lambda *a: alertas.append(a))
+    monkeypatch.setattr(db, "audit", lambda *a, **k: None)
+    monkeypatch.setattr(notify, "enabled", lambda: True)
+    monkeypatch.setattr(notify, "send", lambda t: enviadas.append(t))
+    s = SimpleNamespace(name="fin-sge-db-60", host="10.10.10.60", nlb=False, incus_vm="")
+    inv = SimpleNamespace(servers=[s], winrm=None, defaults={})
+    for i in range(4):
+        t = T0 + i * 60
+        reinicio.run_cycle(inv, {s.name: {"reachable": False}}, {s.name: {"ok": True, "ts": t - 20}}, now=t)
+    assert [a[2] for a in alertas] == ["unreachable_alive"]
+    assert enviadas == []
+
+
+def test_sql_respondendo_prova_que_o_windows_esta_de_pe():
+    """O .60 em 12-14/12: Elastic sem dados ha 4 min, SQL Server respondendo: nao e travamento."""
+    st = {}
+    d = [reinicio.avaliar("x", False, {"ok": True, "ts": T0 - 30} if i == 0 else {"ok": True, "ts": None},
+                          st, CFG, T0 + i * 120, FISICO, False, sql_vivo=True)
+         for i in range(8)]
+    assert [x["kind"] for x in d if x] == ["unreachable_alive"]
+    assert "SQL Server" in [x for x in d if x][0]["msg"]
+    st = {}
+    d = [reinicio.avaliar("x", False, {"ok": True, "ts": T0 - 30} if i == 0 else {"ok": True, "ts": None},
+                          st, CFG, T0 + i * 120, VM, False, sql_vivo=True)
+         for i in range(8)]
+    assert not any(x and x["action"] for x in d)          # nem reinicia
+
+
+def test_critico_sem_acao_espera_o_reboot_terminar():
+    """Reboot do Windows Update leva 2-5 min sem contato e sem Elastic: nao e "reinicie pelo console"."""
+    cfg = reinicio.settings_for({})
+    assert cfg["crit_min"] == 10
+    st = {}
+    d = [reinicio.avaliar("x", False, es_mudo() if i == 0 else {"ok": True, "ts": None},
+                          st, cfg, T0 + i * 60, FISICO, False) for i in range(10)]
+    # 9 min: ainda pode ser o reboot (so o registro "so o WinRM" do inicio)
+    assert [x["kind"] for x in d if x] == ["unreachable_alive"]
+    d = reinicio.avaliar("x", False, {"ok": True, "ts": None}, st, cfg, T0 + 10 * 60, FISICO, False)
+    assert d["kind"] == "unreachable_crit"
+    # e uma vez por episodio
+    assert reinicio.avaliar("x", False, {"ok": True, "ts": None}, st, cfg, T0 + 11 * 60, FISICO, False) is None
+
+
+def test_reset_da_vm_nao_espera_o_critico():
+    """O reset pelo Incus e acao (provada no .190 em 11/12): continua na 3a coleta."""
+    cfg = reinicio.settings_for({})
+    st = {}
+    d = [reinicio.avaliar("x", False, es_mudo() if i == 0 else {"ok": True, "ts": None},
+                          st, cfg, T0 + i * 120, VM, False) for i in range(3)]
+    assert d[2]["kind"] == "reset_unreachable" and d[2]["action"]
